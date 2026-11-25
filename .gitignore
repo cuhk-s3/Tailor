@@ -1,0 +1,13 @@
+/.agents/notes/
+/.deps/
+/.runs/
+/.run/
+/outputs/
+/.tools/
+/.venv/
+/third_party/llvm-tuned/
+/third_party/setup.log
+/runs/*/
+__pycache__/
+*.pyc
+/.vscode/
