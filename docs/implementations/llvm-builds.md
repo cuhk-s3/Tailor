@@ -1,11 +1,15 @@
 # LLVM patch builds
 
-The `inlining`, `regalloc`, `eviction` and `cost_model` operations share patch inputs in [ops/_llvm.py](../../ops/_llvm.py) and construction in [utils/llvm.py](../../utils/llvm.py). Each builds an agent-authored LLVM patch and returns tools for project evaluation. Operation names identify the intended optimization scope; the build helper does not inspect or enforce patch semantics.
+The `inlining`, `regalloc`, `eviction`, `cost_model` and `llvm_patch` operations share patch inputs in [ops/_llvm.py](../../ops/_llvm.py) and construction in [utils/llvm.py](../../utils/llvm.py). Each builds an agent-authored LLVM patch and returns tools for project evaluation. Operation names identify the intended optimization scope; the build helper does not inspect or enforce patch semantics.
+
+Use `llvm_patch` for general optimization changes, including new passes and custom cost models. Supply a Git diff relative to the LLVM repository root, including any new source files and their build and pipeline integration.
 
 ## Interface
 
 ```python
-result = ops.load("cost_model").run(
+import ops
+
+result = ops.load("llvm_patch").run(
     source="/path/to/llvm-project",
     commit=base_commit,
     patch="/path/to/candidate.patch",

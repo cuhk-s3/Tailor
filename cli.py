@@ -15,6 +15,7 @@ TOOL_GUIDES = {
     "regalloc": "advisor.md",
     "eviction": "advisor.md",
     "cost_model": "cost-model.md",
+    "llvm_patch": "llvm-patch.md",
 }
 
 
@@ -32,6 +33,7 @@ def parse_args(argv=None):
                         help="maximum evaluated experiments; environment retries and autotune trials are excluded (default: 5)")
     parser.add_argument("--codex", default="codex", help="Codex executable")
     parser.add_argument("-m", "--model", help="override the configured Codex model")
+    parser.add_argument("-p", "--model-provider", help="override the configured Codex model provider")
     parser.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"),
                         help="override the configured Codex sandbox")
     args = parser.parse_args(argv)
@@ -98,11 +100,13 @@ def run(args):
     (work_dir / "bundle").mkdir()
     return launch_codex(
         project=project, output=output, work_dir=work_dir, prompt=prompt,
-        codex=args.codex, model=args.model, sandbox=args.sandbox,
+        codex=args.codex, model=args.model, model_provider=args.model_provider,
+        sandbox=args.sandbox,
     )
 
 
-def launch_codex(*, project, output, work_dir, prompt, codex="codex", model=None, sandbox=None):
+def launch_codex(*, project, output, work_dir, prompt, codex="codex", model=None,
+                 model_provider=None, sandbox=None):
     response_path = work_dir / "delivery.json"
     command = [codex, "exec", "--cd", str(project), "--add-dir", str(output),
                "--add-dir", str(work_dir),
@@ -111,6 +115,8 @@ def launch_codex(*, project, output, work_dir, prompt, codex="codex", model=None
                "--output-last-message", str(response_path)]
     if model:
         command += ["--model", model]
+    if model_provider:
+        command += ["--config", f"model_provider={json.dumps(model_provider)}"]
     if sandbox:
         command += ["--sandbox", sandbox]
     command.append("-")

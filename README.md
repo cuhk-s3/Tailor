@@ -10,22 +10,23 @@ Run from the CompilerAgent directory with `codex` available on `PATH`:
 python cli.py -C third_party/zlib
 ```
 
-All tools are enabled by default. To use only cost-model changes, or combine selected tools:
+All tools are enabled by default. 
 
 ```sh
 python cli.py -C third_party/zlib --tools cost_model
-python cli.py -C third_party/zlib --tools inlining
+python cli.py -C third_party/zlib --tools llvm_patch
 python cli.py -C third_party/zlib --tools autotune cost_model --max-experiments 20
 ```
 
 | Option | Purpose | Default |
 | --- | --- | --- |
 | `-C`, `--project` | Project to optimize | Current directory |
-| `--tools` | Enabled operations: `autotune`, `inlining`, `regalloc`, `eviction`, `cost_model` | All |
+| `--tools` | Enabled operations: `autotune`, `inlining`, `regalloc`, `eviction`, `cost_model`, `llvm_patch` | All |
 | `--max-experiments` | Maximum evaluated experiments | `5` |
 | `--output` | Final compiler bundle directory | `outputs/session-TIMESTAMP` |
 | `--work-dir` | Intermediate builds, experiments and logs | `.runs/session-TIMESTAMP` |
 | `-m`, `--model` | Model used by the agent | Configured Codex model |
+| `-p`, `--model-provider` | Provider used by the agent | Configured Codex provider |
 
 Advisor tools (`inlining`, `regalloc`, `eviction`) generate C++ decision-policy patches and rebuild LLVM; see the [advisor guide](prompts/tools/advisor.md).
 
