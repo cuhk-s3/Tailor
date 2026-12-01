@@ -24,9 +24,12 @@ python cli.py -C third_party/zlib --tools autotune cost_model --max-experiments 
 | `--tools` | Enabled operations: `autotune`, `inlining`, `regalloc`, `eviction`, `cost_model`, `llvm_patch` | All |
 | `--max-experiments` | Maximum evaluated experiments | `5` |
 | `--output` | Final compiler bundle directory | `outputs/session-TIMESTAMP` |
+| `--shared-context FILE` | Pre-collected evidence for the agent (repeatable) | None |
 | `--work-dir` | Intermediate builds, experiments and logs | `.runs/session-TIMESTAMP` |
 | `-m`, `--model` | Model used by the agent | Configured Codex model |
 | `-p`, `--model-provider` | Provider used by the agent | Configured Codex provider |
+
+Each experiment has a numbered directory under `trials/`. The agent shares findings across compiler stages through a session evidence pool. See [shared context and trial directories](docs/implementations/shared-context.md).
 
 Advisor tools (`inlining`, `regalloc`, `eviction`) generate C++ decision-policy patches and rebuild LLVM; see the [advisor guide](prompts/tools/advisor.md).
 

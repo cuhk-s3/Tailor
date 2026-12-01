@@ -43,7 +43,7 @@ output/
 
 The agent maintains pending and completed records in scratch and returns the full array in its final structured response. Final confirmation is recorded in `config.best_result.validation`. This compact history explains the experiment outcomes without becoming a second execution interface.
 
-Detailed commands, configuration snapshots, diagnostics, tests, measurements and compiled artifacts belong under `.runs/`. There is no output `logs/`, `artifacts/`, `compiler/` or separate summary. The launcher separates `--output` from `--work-dir`; generated outputs and scratch directories are ignored by Git.
+Each experiment owns its analysis and artifacts under the [session trial layout](../implementations/shared-context.md). There is no output `logs/`, `artifacts/`, `compiler/` or separate summary. The launcher separates `--output` from `--work-dir`; generated outputs and scratch directories are ignored by Git.
 
 ## Structured handoff
 

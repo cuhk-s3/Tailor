@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 
+from utils.session import initialize
+
 ROOT = Path(__file__).resolve().parent
 PROMPTS = ROOT / "prompts"
 OUTPUT_SCHEMA = ROOT / "templates" / "delivery.json"
@@ -27,6 +29,8 @@ def parse_args(argv=None):
                         help="new compiler bundle directory (default: outputs/session-TIMESTAMP)")
     parser.add_argument("--work-dir", type=Path,
                         help="new scratch directory (default: .runs/session-TIMESTAMP)")
+    parser.add_argument("--shared-context", type=Path, action="append", default=[], metavar="FILE",
+                        help="snapshot a pre-collected evidence file in the session (repeatable)")
     parser.add_argument("--tools", nargs="+", action="extend", choices=TOOL_GUIDES,
                         help="enabled compiler operations (default: all)")
     parser.add_argument("--max-experiments", type=int, default=5,
@@ -61,6 +65,8 @@ Project: {project}
 CompilerAgent toolkit: {ROOT}
 Final compiler bundle: {output}
 Scratch work directory: {work_dir}
+Shared context pool: {work_dir / 'shared_context'}
+Trial directories: {work_dir / 'trials'} (use utils.session.record_candidate)
 Staged compiler bundle: {work_dir / 'bundle'}
 Final response schema: {OUTPUT_SCHEMA}
 Session experiment limit: {max_experiments}
@@ -95,9 +101,12 @@ def run(args):
     if output.exists() or work_dir.exists():
         raise ValueError("output and work directories must both be new")
     prompt = session_prompt(project, output, work_dir, args.tools, args.max_experiments)
+    inputs = [path.resolve() for path in args.shared_context]
+    for path in inputs:
+        if not path.is_file():
+            raise ValueError(f"shared context input must be a file: {path}")
+    initialize(work_dir, inputs)
     output.mkdir(parents=True, exist_ok=False)
-    work_dir.mkdir(parents=True, exist_ok=False)
-    (work_dir / "bundle").mkdir()
     return launch_codex(
         project=project, output=output, work_dir=work_dir, prompt=prompt,
         codex=args.codex, model=args.model, model_provider=args.model_provider,
