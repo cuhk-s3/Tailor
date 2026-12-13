@@ -124,7 +124,7 @@ test("both tuning targets support manual and delegated search without source edi
   const plans: Plan[] = [];
   const registry = compilerTools({
     backend,
-    analysis: {projectFiles: async () => ["hot.c"]},
+    analysis: {projectFiles: async (files: string[]) => files.map(f => f.replace(/^\{project\}\//, ""))},
     experiment: async (_m: string, _p: unknown, run: Strategy) =>
         run({...base, patch: "inherited"},
             async p => {
@@ -163,7 +163,7 @@ test("both tuning targets support manual and delegated search without source edi
     reorderStages: false
   });
   assert.equal(plans[16].pipeline, "function(sroa,instcombine)");
-  assert.equal(new Set(plans.slice(17).map(p => p.pipeline)).size, 15);
+  assert.equal(new Set(plans.slice(17).map(p => p.pipeline)).size, 24);
   const fileTarget = {scope: "file", files: ["{project}/hot.c"]};
   const fileStart = plans.length;
   await call("tune_pass_order", {
@@ -175,25 +175,50 @@ test("both tuning targets support manual and delegated search without source edi
     stages: [{...stage, passes: [...stage.passes, "simplifycfg", "gvn"], reorder: true}]
   });
   const local = plans.slice(fileStart);
-  assert.equal(new Set(local.map(plan => plan.filePipelines!["hot.c"])).size, 15);
+  assert.equal(new Set(local.map(plan => plan.filePipelines!["hot.c"])).size, 24);
   assert.ok(local.every(plan => plan.pipeline === undefined));
   const repeated = {...stage, passes: ["sroa", "instcombine", "sroa", "instcombine"], reorder: true};
   const search = {mode: "automatic", tuner: "grid", budget: 32, reorderStages: false};
-  await assert.rejects(call("tune_pass_order", {...search, stages: [repeated]}), /6 distinct pipelines/);
+  const repeatedStart = plans.length;
+  await call("tune_pass_order", {...search, stages: [repeated]});
+  assert.equal(plans.length - repeatedStart, 6);
   const before = plans.length;
   await call(
       "tune_pass_order", {...search, stages: [{...repeated, passes: [...repeated.passes, "gvn"]}]});
   assert.equal(plans.length - before, 30);
   assert.equal(new Set(plans.slice(before).map(plan => plan.pipeline)).size, 30);
   const moduleStage = {scope: "module", passes: ["globaldce"], reorder: false};
-  await assert.rejects(
-      call("tune_pass_order", {
-        ...search,
-        reorderStages: true,
-        stages:
-            [moduleStage, {...moduleStage, passes: ["globaldce", "globaldce"]}, moduleStage, moduleStage]
-      }),
-      /1 distinct pipelines/);
+  const singletonStart = plans.length;
+  await call("tune_pass_order", {
+    ...search,
+    reorderStages: true,
+    stages: [moduleStage, {...moduleStage, passes: ["globaldce", "globaldce"]}, moduleStage, moduleStage]
+  });
+  assert.equal(plans.length - singletonStart, 1);
+  const exhaustiveStart = plans.length;
+  await tuneParams({
+    mode: "automatic",
+    tuner: "grid",
+    space: [
+      {name: "inline-threshold", min: 0, max: 64, step: 1},
+      {name: "inline-cold-callsite-threshold", values: [10, 20]}
+    ]
+  });
+  assert.equal(plans.length - exhaustiveStart, 130);
+  await tuneParams({
+    mode: "automatic",
+    tuner: "grid",
+    budget: 15,
+    space: [
+      {name: "inline-threshold", files: ["a.c", "b.c"], min: 1, max: 5, step: 1},
+      {name: "inline-threshold", values: [10, 20, 30]}
+    ]
+  });
+  for (const plan of plans.slice(-15)) {
+    assert.deepEqual(plan.fileParameters!["a.c"], plan.fileParameters!["b.c"]);
+    assert.notDeepEqual(
+        plan.parameters["inline-threshold"], plan.fileParameters!["a.c"]["inline-threshold"]);
+  }
   assert.ok(plans.every(p => p.patch === "inherited"));
   assert.throws(() => backend.pipeline([{scope: "module", passes: ["extract-blocks"]}]));
   assert.equal(effectiveLevel("optimization", "tune_parameters"), "optimization");
@@ -284,15 +309,49 @@ test("Optuna receives measured scores and pruned trials", async t => {
   // receive its own score in the study.
   const axes = [{name: "position", size: 1000}];
   const identity = ([point]: number[]) => String(Math.min(14, point));
-  const reserve = new Map(Array.from({length: 15}, (_, i) => [String(i), [i]] as [string, number[]]));
-  await assert.rejects(tune("optuna", axes, 14, root, async () => 0), /budget/);
-  await assert.rejects(tune("optuna", [{name: "small", size: 8}], 15, root, async () => 0), /space/);
-  await tune("optuna", axes, 15, root, async ([point]) => {
+  const fallback = function*() {
+    for (let i = 0; i < 15; i++) yield [i];
+  };
+  await assert.rejects(tune("optuna", axes, 0, root, async () => 0), /budget/);
+  const smallDir = join(root, "small");
+  await mkdir(smallDir);
+  const small: number[] = [];
+  const warning = await tune("optuna", [{name: "small", size: 2}], 99, smallDir, async ([i]) => {
+    small.push(i);
+    return i;
+  });
+  assert.deepEqual(small.sort(), [0, 1]);
+  assert.match(warning!, /startup sampling/);
+  const patchlessDir = join(root, "one-pass");
+  await mkdir(patchlessDir);
+  const tool = compilerTools({
+                 backend,
+                 experiment: async (_m: string, _p: unknown, run: Strategy) => {
+                   await run(base, async () => 1, patchlessDir);
+                   return {remaining: 0};
+                 }
+               } as unknown as Session)
+                   .find(t => t.name === "tune_pass_order")!;
+  const result = await tool.execute(
+      "one", {
+        rationale: "Sample one pass order",
+        request: {
+          mode: "automatic",
+          tuner: "optuna",
+          budget: 1,
+          reorderStages: false,
+          stages: [{scope: "function", passes: ["sroa"], reorder: false}]
+        }
+      } as never,
+      undefined, undefined, {} as never);
+  assert.match(JSON.stringify(result.content), /10 trials for startup/);
+  const adaptive = await tune("optuna", axes, 15, root, async ([point]) => {
     const pipeline = Number(identity([point]));
     assert.ok(!points.has(pipeline));
     points.add(pipeline);
     return points.size === 1 ? undefined : pipeline;
-  }, undefined, {key: identity, reserve});
+  }, undefined, {key: identity, points: fallback});
+  assert.equal(adaptive, undefined);
   assert.equal(points.size, 15);
   const {out} = await command([
     "python3", "-c",

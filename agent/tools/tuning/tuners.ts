@@ -7,54 +7,69 @@ export interface Axis {
   size: number
 }
 export type Tuner = "grid"|"optuna";
-export const minimumSearch = 15;
-export function searchSize(axes: Axis[], budget: number) {
-  if (!Number.isSafeInteger(budget) || budget < minimumSearch || budget > 64)
-    throw new Error("Automatic search requires a budget between 15 and 64");
-  const size = axes.reduce((n, axis) => Math.min(Number.MAX_SAFE_INTEGER, n * axis.size), 1);
-  if (size < minimumSearch)
-    throw new Error("Broaden the search space to at least 15 distinct configurations");
-  return Math.min(size, budget);
+export interface Pipelines {
+  key(point: number[]): string;
+  points(): Generator<number[]>;
 }
-export function* gridPoints(axes: Axis[], limit: number) {
-  for (let ordinal = 0; ordinal < limit; ordinal++) {
-    let rest = ordinal;
-    yield axes.map(axis => {
-      const digit = rest % axis.size;
-      rest = Math.floor(rest / axis.size);
-      return digit;
-    });
+
+function* gridPoints(axes: Axis[]) {
+  const point = axes.map(() => 0);
+  while (true) {
+    yield [...point];
+    let i = 0;
+    for (; i < axes.length; i++) {
+      point[i]++;
+      if (point[i] < axes[i].size) break;
+      point[i] = 0;
+    }
+    if (i === axes.length) return;
   }
 }
+
 export async function tune(
-    tuner: Tuner, axes: Axis[], budget: number, directory: string,
+    tuner: Tuner, axes: Axis[], budget: number|undefined, directory: string,
     measure: (indices: number[]) => Promise<number|undefined>, signal?: AbortSignal,
-    pipelines?: {key(point: number[]): string; reserve: Map<string, number[]>}) {
-  const limit = Math.min(searchSize(axes, budget), pipelines?.reserve.size ?? budget);
+    pipelines?: Pipelines) {
+  if (axes.some(axis => !Number.isSafeInteger(axis.size) || axis.size < 1))
+    throw new Error("Each search axis must have a positive, exactly representable size");
+  const points = pipelines?.points() ?? gridPoints(axes);
+  const seen = new Set<string>();
   if (tuner === "grid") {
-    for (const point of pipelines?.reserve.values() ?? gridPoints(axes, limit)) await measure(point);
+    for (const point of points) {
+      signal?.throwIfAborted();
+      if (pipelines) {
+        const key = pipelines.key(point);
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      await measure(point);
+    }
     return;
   }
+  if (budget === undefined || !Number.isSafeInteger(budget) || budget < 1)
+    throw new Error("Optuna requires a positive integer budget");
   const helper = fileURLToPath(new URL("./study.py", import.meta.url));
   const call = (request: object) => command(
       ["python3", helper, join(directory, "optuna.db")], {signal, input: JSON.stringify(request)});
-  const measured = new Set<string>();
-  const remaining = new Map(pipelines?.reserve);
-  for (let i = 0; i < limit; i++) {
+  const key = pipelines?.key ?? ((point: number[]) => JSON.stringify(point));
+  // Keep one unseen grid point in reserve so duplicate TPE proposals can be replaced even
+  // when many positions render the same pipeline. Exhaustion also ends a short study.
+  let fallback = points.next();
+  while (seen.size < budget && !fallback.done) {
+    signal?.throwIfAborted();
     const {out} = await call({axes});
     let {number, point} = JSON.parse(out);
-    if (pipelines) {
-      let key = pipelines.key(point);
-      if (measured.has(key)) {
-        const fallback = remaining.values().next().value!;
-        const replacement = await call({axes, replace: number, point: fallback});
-        ({number, point} = JSON.parse(replacement.out));
-        key = pipelines.key(point);
-      }
-      measured.add(key);
-      remaining.delete(key);
+    if (seen.has(key(point))) {
+      const replacement = await call({axes, replace: number, point: fallback.value});
+      ({number, point} = JSON.parse(replacement.out));
     }
+    seen.add(key(point));
     const score = await measure(point);
     await call({number, score: score ?? null});
+    if (seen.size < budget)
+      while (!fallback.done && seen.has(key(fallback.value))) fallback = points.next();
   }
+  if (seen.size <= 10)
+    return `Optuna evaluated ${
+        seen.size} trial(s). TPE uses its first 10 trials for startup sampling; adaptive sampling starts at trial 11.`;
 }

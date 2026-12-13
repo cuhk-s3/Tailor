@@ -6,27 +6,33 @@ The agent plans early experiments across applicable mechanisms, then uses whole-
 
 Within a tuning experiment, the agent normally delegates search to a tuner. It selects interacting parameters and gives each a broad range or discrete choices supported by the workload and compiler. For pass ordering, the agent declares which stages and pass lists can be reordered. Every permutation preserves pass membership and pass-manager nesting.
 
-Each automatic round requires a space of at least 15 distinct search points and a budget of 15 to 64. It explores up to the smaller of the budget and space size. A search space can contain more configurations than the budget. For example, Optuna can sample combinations of two inlining thresholds specified as inclusive integer ranges with positive steps.
+The agent chooses the search space for each round. Grid explores the full Cartesian product of parameter values or every distinct declared pipeline. Omit `budget` for grid. A grid request that supplies it still runs the full search. Optuna accepts a positive trial budget and stops when it reaches the budget or exhausts the space. TPE uses the first 10 completed or pruned trials in each study for startup sampling. A study ending within startup returns a warning with the tool result. For example, Optuna can sample combinations of two inlining thresholds specified as inclusive integer ranges with positive steps.
 
 ```json
 {"rationale":"Explore how general and cold call-site thresholds interact on this workload","request":{"mode":"automatic","tuner":"optuna","budget":32,"space":[{"name":"inline-threshold","min":0,"max":500,"step":10},{"name":"inline-cold-callsite-threshold","min":0,"max":100,"step":5}]}}
 ```
 
-For either parameter tuning mode, an optional `files` array applies each assignment to the listed project sources. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
+For either parameter tuning mode, the top-level `files` array supplies the default sources for assignments. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
 
 ```json
-{"rationale":"Measure decoder loop unrolling","files":["inflate.c"],"request":{"mode":"automatic","tuner":"grid","budget":16,"space":[{"name":"unroll-threshold","min":0,"max":300,"step":20}]}}
+{"rationale":"Measure decoder loop unrolling","files":["inflate.c"],"request":{"mode":"automatic","tuner":"grid","space":[{"name":"unroll-threshold","min":0,"max":300,"step":20}]}}
+```
+
+An automatic search dimension can specify its own `files` in place of the top-level default. All files on that dimension receive one sampled value. Give disjoint file groups separate dimensions for the same parameter to vary them independently. Each grid point or Optuna trial builds and scores the entire combination once. A build-wide dimension can supply a default that a file dimension overrides. Assigning the same parameter twice to the same file is rejected before the round starts.
+
+```json
+{"rationale":"Explore encoder and decoder unrolling together","request":{"mode":"automatic","tuner":"optuna","budget":24,"space":[{"name":"unroll-threshold","files":["deflate.c"],"values":[40,80,120,160]},{"name":"unroll-threshold","files":["inflate.c","inffast.c"],"values":[20,40,60,80,100,120]}]}}
 ```
 
 File settings follow the measured parent into child trials and the delivered compiler. For each selected native object job, Clang receives framework defaults, recipe arguments, global tuning arguments and file tuning arguments in that order. A file assignment replaces the global assignment for the same parameter name. Use options that preserve the native compile job. Linking uses the build-wide settings.
 
-Pass-order search counts distinct serialized pipelines. Repeated passes and equivalent stage orders count once. A space below the minimum is rejected before the trial starts. Manual and automatic requests accept a `target`. The default `{"scope":"project"}` sets the shared pipeline. A file target selects baseline translation units by source path. Each selected file's order overrides the project pipeline and is inherited by child trials. The driver runs opt once per native object job, including when a single driver invocation compiles several files. A stage's `scope` specifies the LLVM pass manager. A function stage visits eligible functions throughout each selected module.
+Pass-order search counts distinct serialized pipelines. Repeated passes and equivalent stage orders count once. Manual and automatic requests accept a `target`. The default `{"scope":"project"}` sets the shared pipeline. A file target selects baseline translation units by source path. Each selected file's order overrides the project pipeline and is inherited by child trials. The driver runs opt once per native object job, including when a single driver invocation compiles several files. A stage's `scope` specifies the LLVM pass manager. A function stage visits eligible functions throughout each selected module.
 
 ```json
-{"rationale":"Compare scalar cleanup orders in the decoder","request":{"target":{"scope":"file","files":["inflate.c"]},"mode":"automatic","tuner":"grid","budget":24,"reorderStages":false,"stages":[{"scope":"function","passes":["sroa","instcombine","simplifycfg","early-cse"],"reorder":true}]}}
+{"rationale":"Compare scalar cleanup orders in the decoder","request":{"target":{"scope":"file","files":["inflate.c"]},"mode":"automatic","tuner":"grid","reorderStages":false,"stages":[{"scope":"function","passes":["sroa","instcombine","simplifycfg","early-cse"],"reorder":true}]}}
 ```
 
-For one named function, use `request.mode` set to `patch` and a target such as `{"scope":"function","file":"deflate.c","symbol":"longest_match"}`. Supply an incremental unified diff in `request.diff`. The backend admits content edits only to `llvm/lib/Passes/PassBuilderPipelines.cpp`. Write the file and IR linkage-name guard in the patch and preserve the parent sequence for other functions. Each patch measures one candidate with the existing compiler rebuild and project checks. Its target translation unit uses the patched Clang pipeline, replacing any inherited explicit opt order on that file.
+For one named function, use `request.mode` set to `patch` and a target such as `{"scope":"function","file":"deflate.c","symbol":"longest_match"}`. Supply an incremental unified diff in `request.diff`. The backend admits content edits only to `llvm/lib/Passes/PassBuilderPipelines.cpp`. Write the file and IR linkage-name guard in the patch and preserve the parent sequence for other functions. The session records this tool as `tune_pass_order` at the tuning level, or the parent level if higher. Each patch measures one candidate with the existing compiler rebuild and project checks. Its target translation unit uses the patched Clang pipeline, replacing any inherited explicit opt order on that file.
 
 The sample saves the pass-manager output for each declared target file under both `control/compile/analysis/unit-*/passes.log` and `candidate/compile/analysis/unit-*/passes.log`. Use the sibling `unit.json` to identify the source. Compare the target's pass sequence and neighboring functions in these traces. The path check constrains the LLVM source edit. The effect on individual functions depends on the patch.
 

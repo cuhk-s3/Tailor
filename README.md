@@ -4,7 +4,7 @@ CompilerAgent builds a customized compiler for a particular project and workload
 
 | Level | What can change | Tools |
 | --- | --- | --- |
-| Tuning | Build-wide or per-file parameters, and project-, file- or function-specific pass order | `tune_parameters`, `tune_pass_order` |
+| Tuning | Joint search over build-wide and per-file parameters, and project-, file- or function-specific pass order | `tune_parameters`, `tune_pass_order` |
 | Heuristic | How the compiler chooses among legal alternatives, within specified implementation files | `change_heuristic` |
 | Optimization | The implementation of a middle-end transformation or back-end optimization | `change_optimization` |
 
@@ -31,7 +31,7 @@ npm start -- -C /path/to/project --objective performance --shared-context benchm
 
 Linux sessions reuse the baseline LLVM objects for incremental patch builds. Use `-n 20` to complete 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
 
-Manual trials and grid search run in TypeScript. For adaptive search, install the Optuna Python package for `python3`. Automatic rounds require at least 15 search points and a budget of 15 to 64.
+Manual trials and grid search run in TypeScript. For adaptive search, install the Optuna Python package for `python3`. Grid covers the full declared space. The agent chooses the Optuna trial budget. TPE uses the first 10 trials for startup sampling.
 
 The output directory contains result.json and a standalone runner. Rebuild against the recorded project and toolchain with `node run.ts --work-dir /path/to/new-build`. Run `npm run check` for type checking, `npm run test:unit` for component tests and `npm test` for the full suite.
 

@@ -71,7 +71,8 @@ test("file tuning follows measured source paths through search, inheritance and 
     "#if defined(LOCAL) && (defined(GLOBAL) || !defined(__OPTIMIZE__))",
     "#error \"file options must override the global assignment and recipe -O0\"", "#endif",
     "#ifndef LOCAL", `void padding(void) { ${"__asm__(\"nop\");".repeat(512)} }`, "#endif",
-    "#ifndef EXTRA", `void extra(void) { ${"__asm__(\"nop\");".repeat(128)} }`, "#endif",
+    "#ifdef OTHER", "#error wrong file for the second dimension", "#endif", "#ifndef EXTRA",
+    `void extra(void) { ${"__asm__(\"nop\");".repeat(128)} }`, "#endif",
     "int decoder(void) { return 7; }"
   ].join("\n"));
   await writeFile(join(project, "other/unit.c"), [
@@ -95,18 +96,39 @@ test("file tuning follows measured source paths through search, inheritance and 
   await assert.rejects(call(["unit.c"], manual), /captured in the baseline/);
   await call(undefined, {mode: "manual", settings: [{name: "driver:argv", value: ["-DGLOBAL", "-O0"]}]});
   await call(["{project}/decoder/unit.c"], manual, "001");
-  await call(
-      ["decoder/unit.c"], {
-        mode: "automatic",
-        tuner: "grid",
-        budget: 15,
-        space:
-            [{name: "frontend:argv", values: Array.from({length: 15}, (_, i) => ["-D", "EXTRA=" + i])}]
-      },
-      "002");
+  const decoder = {
+    name: "frontend:argv",
+    values: Array.from({length: 3}, (_, i) => ["-D", "EXTRA=" + i])
+  };
+  const other = {
+    name: "frontend:argv",
+    files: ["other/unit.c"],
+    values: Array.from({length: 5}, (_, i) => ["-D", "OTHER=" + i])
+  };
+  const search = {mode: "automatic", tuner: "grid", budget: 15};
+  await assert.rejects(
+      call(
+          ["decoder/unit.c"],
+          {...search, space: [decoder, {...other, files: ["other/unit.c", "{project}/decoder/unit.c"]}]},
+          "002"),
+      /Repeated tuning parameter.*decoder\/unit.c/);
+  assert.equal(s.remaining, 1);
+  await call(["decoder/unit.c"], {...search, space: [decoder, other]}, "002");
   assert.deepEqual(
       s.status().trials.map(t => [t.status, t.samples]),
       [["completed", 1], ["completed", 1], ["completed", 15]]);
+  const attempt = dirname(dirname(s.status().trials[2].best!.bundle));
+  const pairs = new Set<string>();
+  for (let n = 1; n <= 15; n++) {
+    const {plan} =
+        JSON.parse(await readFile(join(attempt, "sample-" + n, "bundle/config.json"), "utf8"));
+    const local = plan.fileParameters;
+    pairs.add([
+      local["decoder/unit.c"]["frontend:argv"].at(-1), local["other/unit.c"]["frontend:argv"].at(-1)
+    ].join("/"));
+  }
+  assert.deepEqual(
+      pairs, new Set(decoder.values.flatMap(a => other.values.map(b => a[1] + "/" + b[1]))));
   assert.equal((await s.finish()).candidate, "003");
   const replay = join(dir, "replay");
   await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);

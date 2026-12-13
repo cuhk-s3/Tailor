@@ -1,27 +1,62 @@
-import {Type, type Static} from "typebox";
+import {Type, type Static, type TProperties} from "typebox";
 import {type CustomizationBackend, IncompatibleParameters, validateValue, type ParameterValue, type Plan, type Stage} from "../../compiler/customization.ts";
-import type {Session} from "../../session.ts";
+import type {Experiment, Session} from "../../session.ts";
 import {common, text, tool} from "../definition.ts";
-import {gridPoints, minimumSearch, searchSize, tune, type Axis} from "./tuners.ts";
+import {tune, type Axis, type Pipelines, type Tuner} from "./tuners.ts";
 
 const closed = {
   additionalProperties: false
 };
 const scalar = Type.Union([Type.Number(), Type.Boolean(), Type.String(), Type.Array(Type.String())]);
-const automatic = {
-  mode: Type.Literal("automatic"),
-  tuner: Type.Union([Type.Literal("grid"), Type.Literal("optuna")]),
-  budget: Type.Integer({minimum: minimumSearch, maximum: 64})
-};
+function automatic<T extends TProperties>(fields: T) {
+  const mode = Type.Literal("automatic");
+  return [
+    Type.Object(
+        {
+          mode,
+          tuner: Type.Literal("grid"),
+          ...fields,
+          budget: Type.Optional(
+              Type.Integer({description: "Legacy field. Grid always explores the full space."}))
+        },
+        closed),
+    Type.Object(
+        {
+          mode,
+          tuner: Type.Literal("optuna"),
+          ...fields,
+          budget: Type.Integer({
+            minimum: 1,
+            description: "Choose the trial count. TPE uses the first 10 trials for startup sampling."
+          })
+        },
+        closed)
+  ] as const;
+}
 const entry = Type.Object({name: text, value: scalar}, closed);
 const many = {
   minItems: 1,
   maxItems: 64
 };
+const filesOption = Type.Optional(Type.Array(text, {
+  minItems: 1,
+  uniqueItems: true,
+  description:
+      "Baseline project sources sharing this assignment. A dimension overrides the top-level files default."
+}));
 const dimension = Type.Union([
-  Type.Object({name: text, values: Type.Array(scalar, {minItems: 1, uniqueItems: true})}, closed),
   Type.Object(
-      {name: text, min: Type.Integer(), max: Type.Integer(), step: Type.Integer({minimum: 1})}, closed),
+      {name: text, files: filesOption, values: Type.Array(scalar, {minItems: 1, uniqueItems: true})},
+      closed),
+  Type.Object(
+      {
+        name: text,
+        files: filesOption,
+        min: Type.Integer(),
+        max: Type.Integer(),
+        step: Type.Integer({minimum: 1})
+      },
+      closed),
 ]);
 const pipelineTarget = Type.Optional(Type.Union([
   Type.Object({scope: Type.Literal("project")}, closed),
@@ -40,14 +75,11 @@ const passOrderRequest = Type.Union([
         order: Type.Array(Type.Object(stage, closed), many)
       },
       closed),
-  Type.Object(
-      {
-        ...automatic,
-        target: pipelineTarget,
-        stages: Type.Array(Type.Object({...stage, reorder: Type.Boolean()}, closed), many),
-        reorderStages: Type.Boolean()
-      },
-      closed),
+  ...automatic({
+    target: pipelineTarget,
+    stages: Type.Array(Type.Object({...stage, reorder: Type.Boolean()}, closed), many),
+    reorderStages: Type.Boolean()
+  }),
   Type.Object(
       {
         mode: Type.Literal("patch"),
@@ -74,6 +106,39 @@ function parameterAxis(backend: CustomizationBackend, d: Static<typeof dimension
     size: Math.floor((d.max - d.min) / d.step) + 1,
     value: (i: number) => d.min + i * d.step
   };
+}
+
+async function parameterSearch(
+    s: Session, backend: CustomizationBackend, space: Static<typeof dimension>[], defaults?: string[]) {
+  const axes = space.map(d => parameterAxis(backend, d));
+  const scoped = space.some(d => d.files);
+  const tunerAxes: Axis[] = [];
+  // Configure interacting settings together for each file, after applying the build-wide settings.
+  const bindings = new Map<string|undefined, number[]>([[undefined, []]]);
+  for (const [i, d] of space.entries()) {
+    const files = d.files ? await s.analysis.projectFiles(d.files) : defaults;
+    tunerAxes.push({
+      name: scoped ? JSON.stringify([d.name, ...(files ?? []).toSorted()]) : d.name,
+      size: axes[i].size
+    });
+    for (const file of files ?? [undefined]) {
+      const indices = bindings.get(file) ?? [];
+      if (indices.some(j => space[j].name === d.name))
+        throw new Error(`Repeated tuning parameter ${d.name} for ${file ?? "the build"}`);
+      indices.push(i);
+      bindings.set(file, indices);
+    }
+  }
+  function configure(parent: Plan, point: number[]) {
+    let plan = parent;
+    for (const [file, indices] of bindings) {
+      if (!indices.length) continue;
+      const settings = Object.fromEntries(indices.map(i => [space[i].name, axes[i].value(point[i])]));
+      plan = backend.configure(plan, settings, file === undefined ? undefined : [file]);
+    }
+    return plan;
+  }
+  return {axes: tunerAxes, configure};
 }
 
 // Mixed-radix digits select a remaining element at each position, covering every permutation once.
@@ -128,56 +193,55 @@ function*
 }
 
 function pipelineSearch(
-    backend: CustomizationBackend, stages: (Stage&{reorder: boolean})[], reorderStages: boolean,
-    budget: number) {
+    backend: CustomizationBackend, stages: (Stage&{reorder: boolean})[], reorderStages: boolean) {
   const space = orderSpace(stages, reorderStages);
   const key = (point: number[]) => backend.pipeline(space.order(point));
-  const reserve = new Map<string, number[]>();
-  // Keep at most one budget's worth of distinct fallbacks. Optuna can still propose any point
-  // in the full space, including orders far beyond this prefix.
   const blockDigits = reorderStages ? stages.length - 1 : 0;
-  function collect(index: number, digits: number[]) {
+  function* points(index = 0, digits: number[] = []): Generator<number[]> {
     if (index < stages.length) {
-      for (const permutation of permutationPoints(stages[index].passes, stages[index].reorder)) {
-        collect(index + 1, [...digits, ...permutation]);
-        if (reserve.size === budget) break;
-      }
+      for (const permutation of permutationPoints(stages[index].passes, stages[index].reorder))
+        yield* points(index + 1, [...digits, ...permutation]);
       return;
     }
     const initial = Array<number>(blockDigits).fill(0);
     const blocks = space.order([...initial, ...digits]).map(stage => backend.pipeline([stage]));
-    for (const prefix of permutationPoints(blocks, reorderStages, true)) {
-      const point = [...prefix, ...digits];
-      reserve.set(key(point), point);
-      if (reserve.size === budget) break;
-    }
+    for (const prefix of permutationPoints(blocks, reorderStages, true)) yield [...prefix, ...digits];
   }
-  const positions = space.axes.reduce((n, axis) => Math.min(budget, n * axis.size), 1);
-  for (const point of gridPoints(space.axes, positions)) reserve.set(key(point), point);
-  if (reserve.size < positions) collect(0, []);
-  if (reserve.size < minimumSearch)
-    throw new Error(
-        `Search space has ${reserve.size} distinct pipelines; at least ${minimumSearch} required`);
-  return {axes: space.axes, key, reserve};
+  return {axes: space.axes, key, points};
+}
+
+async function automaticTrial(
+    s: Session, method: "tune_parameters"|"tune_pass_order", proposal: Experiment,
+    request: {tuner: Tuner; budget?: number}, axes: Axis[],
+    configure: (parent: Plan, point: number[]) => Plan, signal?: AbortSignal, pipelines?: Pipelines) {
+  let warning;
+  const result = await s.experiment(method, proposal, async (parent, sample, dir) => {
+    warning = await tune(request.tuner, axes, request.budget, dir, async point => {
+      let plan;
+      try {
+        plan = configure(parent, point);
+      } catch (e) {
+        if (e instanceof IncompatibleParameters) return undefined;
+        throw e;
+      }
+      return sample(plan);
+    }, signal, pipelines);
+  }, signal);
+  return warning ? {...result, warning} : result;
 }
 
 export function tuningTools(s: Session, backend: CustomizationBackend) {
   return [
     tool(
         "tune_parameters",
-        "Default to automatic tuning. Combine as many relevant interacting parameters, flags and values as the hypothesis supports. Search broad ranges together in at least 15 configurations. Reserve manual mode for an exact assignment strongly supported by evidence.",
+        "Default to automatic tuning. Combine as many relevant interacting parameters, flags and values as the hypothesis supports. Choose the values and ranges. Grid exhausts the space. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Reserve manual mode for an exact assignment strongly supported by evidence.",
         Type.Object({
           ...common,
-          files: Type.Optional(Type.Array(text, {
-            minItems: 1,
-            uniqueItems: true,
-            description:
-                "Project-relative sources from analysis_context for the baseline. Omit for build-wide tuning."
-          })),
+          files: filesOption,
           request: Type.Union([
             Type.Object(
                 {mode: Type.Literal("manual"), settings: Type.Array(entry, {minItems: 1})}, closed),
-            Type.Object({...automatic, space: Type.Array(dimension, {minItems: 1})}, closed)
+            ...automatic({space: Type.Array(dimension, {minItems: 1})})
           ])
         }),
         async (p, signal) => {
@@ -190,26 +254,12 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
               await sample(backend.configure(parent, values, files));
             }, signal);
           }
-          distinct(req.space.map(e => e.name));
-          const axes = req.space.map(d => parameterAxis(backend, d));
-          searchSize(axes, req.budget);
-          return s.experiment(
-              "tune_parameters", p,
-              (parent, sample, dir) => tune(req.tuner, axes, req.budget, dir, async indices => {
-                const values = Object.fromEntries(axes.map((a, i) => [a.name, a.value(indices[i])]));
-                let plan;
-                try {
-                  plan = backend.configure(parent, values, files);
-                } catch (e) {
-                  if (e instanceof IncompatibleParameters) return undefined;
-                  throw e;
-                }
-                return sample(plan);
-              }, signal), signal);
+          const {axes, configure} = await parameterSearch(s, backend, req.space, files);
+          return automaticTrial(s, "tune_parameters", p, req, axes, configure, signal);
         }),
     tool(
         "tune_pass_order",
-        "Choose the target independently of the pass-manager stage scope. Use automatic tuning for project or file targets. For a named IR function use patch mode and edit only llvm/lib/Passes/PassBuilderPipelines.cpp to select the file and linkage name. Include all relevant passes and stages for the hypothesis. Explore the widest dependency-compatible set of orders across and within stages, with at least 15 configurations. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available. Reserve manual mode for an exact sequence strongly supported by evidence.",
+        "For project or file targets, default to automatic search over the widest dependency-compatible orders across and within stages. Grid exhausts the distinct pipelines. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Use manual mode for an exact sequence supported by evidence. For one named function, use patch mode to measure one tuning candidate. Supply an incremental unified diff in request.diff editing only llvm/lib/Passes/PassBuilderPipelines.cpp. Guard the pass sequence by target file and IR linkage name. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available.",
         Type.Object({...common, request: passOrderRequest}),
         async (p, signal) => {
           const req = p.request;
@@ -232,13 +282,9 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
             }, signal);
           }
           backend.pipeline(req.stages);
-          const space = pipelineSearch(backend, req.stages, req.reorderStages, req.budget);
-          return s.experiment(
-              "tune_pass_order", p,
-              (parent, sample, dir) => tune(
-                  req.tuner, space.axes, req.budget, dir,
-                  point => sample(assign(parent, space.key(point))), signal, space),
-              signal);
+          const space = pipelineSearch(backend, req.stages, req.reorderStages);
+          return automaticTrial(s, "tune_pass_order", p, req, space.axes,
+              (parent, point) => assign(parent, space.key(point)), signal, space);
         }),
   ];
 }
