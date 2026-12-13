@@ -52,6 +52,7 @@ export class Session {
   private best?: string;
   private readonly candidates = new Map<string, Candidate>();
   private readonly history: Trial[] = [];
+  private contextNotes = "";
   private busy = false;
   finished = false;
   private constructor(options: Options, backend: CustomizationBackend) {
@@ -81,7 +82,39 @@ export class Session {
     await save(join(work, "candidates.json"), []);
     const session = new Session({...input, project, work, output}, backend);
     await session.analysis.initialize(input.context);
+    await session.writeContext();
     return session;
+  }
+  private async writeContext(validation?: {candidate: string|null; ratio: number}) {
+    const lines = [
+      "# Shared experiment context", "", `- Project: ${this.options.project}`,
+      `- Objective: ${this.options.objective}`,
+      `- Compiler: ${this.compiler.revision ?? this.compiler.version}`,
+      `- Baseline: ${this.control?.result.baseline ?? "pending"}`,
+      `- Best measured trial: ${this.best ?? "baseline"}`, `- Remaining rounds: ${this.remaining}`, "",
+      "## Experiments", ""
+    ];
+    for (const t of this.history) {
+      const result = t.best ? `, best candidate/control ratio ${t.best.ratio}` : "";
+      const parent = t.proposal.parent ?? "baseline";
+      lines.push(`- ${t.id} ${t.method} (parent ${parent}), ${t.status}, ${t.samples} samples${
+          result}. ${t.proposal.rationale}`);
+    }
+    if (validation)
+      lines.push(
+          "", `Validated selection: ${validation.candidate ?? "baseline"} (ratio ${validation.ratio}).`);
+    if (this.contextNotes) lines.push("", "## Agent notes", "", this.contextNotes);
+    const file = join(this.options.work, "shared-context.md");
+    await writeFile(file + ".tmp", lines.join("\n") + "\n");
+    await rename(file + ".tmp", file);
+  }
+  async updateContext(notes: string) {
+    return this.exclusive(async () => {
+      if (!notes.trim()) throw new Error("Supply a shared context summary");
+      this.contextNotes = notes.trim();
+      await this.writeContext();
+      return {path: "shared-context.md"};
+    });
   }
   get remaining() {
     return this.options.limit - this.history.filter(t => t.counted).length;
@@ -131,6 +164,7 @@ export class Session {
       await this.analysis.register("baseline", result);
       this.control = {plan, result};
       this.setup = setup;
+      await this.writeContext();
       return result;
     });
   }
@@ -176,6 +210,7 @@ export class Session {
       delete row.error;
       const dir = await mkdtemp(join(this.options.work, "trials", row.id, "attempt-"));
       await save(historyFile, this.history);
+      await this.writeContext();
       let winner: Candidate|undefined;
       const setup = this.setup, control = this.control;
       try {
@@ -206,6 +241,7 @@ export class Session {
             return undefined;
           } finally {
             await save(historyFile, this.history);
+            await this.writeContext();
           }
         }, dir);
         row.status = winner ? "completed" : "failed";
@@ -220,6 +256,7 @@ export class Session {
           this.best = row.id;
       }
       await save(historyFile, this.history);
+      await this.writeContext();
       signal?.throwIfAborted();
       return {trial: row, remaining: this.remaining, best: this.best};
     });
@@ -262,6 +299,8 @@ export class Session {
       try {
         await cp(result.bundle, staging, {recursive: true});
         await save(join(staging, "result.json"), summary);
+        await this.writeContext(summary);
+        await copyFile(join(this.options.work, "shared-context.md"), join(staging, "shared-context.md"));
         const history = structuredClone(this.history);
         for (const trial of history) {
           delete trial.proposal.evidence;

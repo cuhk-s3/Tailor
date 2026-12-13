@@ -10,7 +10,7 @@ CompilerAgent builds a customized compiler for a particular project and workload
 
 For both tuning tools, the agent defaults to a tuner-guided search of relevant parameter values or pass orders. The agent specifies an exact candidate only when measurements or compiler analysis strongly support it. Changing a decision rule in source carries a greater correctness burden than selecting a configuration. Changing a transformation can also change its legality conditions or emitted code. Every candidate must pass the project's frozen checks before its performance or code size can qualify it for delivery. The delivered result records the highest level used in its ancestry.
 
-Shared analysis connects optimization decisions to the machine code produced for the same function. A later trial can cite a report, identify an upstream feature and test a predicted change against a fresh control. Supply existing remarks, assembly or workload notes with `--shared-context`. [Cross-stage analysis](docs/implementations/analysis.md)
+Shared analysis connects optimization decisions to the machine code produced for the same function. A later trial can cite a report, identify an upstream feature and test a predicted change against a fresh control. Supply existing remarks, assembly or workload notes with `--shared-context`. The working directory and delivered bundle include `shared-context.md` with the experiment overview and agent notes. [Cross-stage analysis](docs/implementations/analysis.md)
 
 ## Project layout
 

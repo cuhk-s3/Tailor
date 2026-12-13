@@ -19,6 +19,10 @@ export function analysisTools(s: Session) {
                             s.analysis.catalog(p.build, p.offset);
         }),
     tool(
+        "update_shared_context",
+        "Replace the agent notes in the session's shared-context.md. Keep cumulative findings, evidence IDs, blockers and next steps. The session maintains measured results separately in the same file.",
+        Type.Object({notes: text}), p => s.updateContext(p.notes)),
+    tool(
         "analyze_unit",
         "Aggregate optimization decisions and machine outcomes for one captured translation unit. Compare its paired control automatically. Select an exact symbol to see its remarks, costs and machine instruction mix.",
         Type.Object({

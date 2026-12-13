@@ -100,7 +100,7 @@ export async function launch(args: string[]) {
   }, {
     cwd: s.options.work,
     agentDir: services.agentDir,
-    sessionManager: SessionManager.inMemory(s.options.work)
+    sessionManager: SessionManager.create(s.options.work, resolve(s.options.work, "trajectory"))
   });
   const task = taskPrompt(s.options.project, s.options.objective, s.remaining);
   try {

@@ -3,7 +3,7 @@ import {compilerFixture} from "../llvm-fixture.ts";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import type {AddressInfo} from "node:net";
-import {mkdtemp, mkdir, writeFile, readFile, rm} from "node:fs/promises";
+import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {execFile} from "node:child_process";
@@ -40,6 +40,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         }
       }
     ],
+    ["update_shared_context", {notes: "The inliner thresholds were compared in trial 001."}],
     ["finish", {}],
   ];
   let turn = 0;
@@ -109,6 +110,16 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         timeout: 180000
       });
   assert.ok(advertised.has("tune_pass_order"));
+  const traces = await readdir(join(dir, "work/trajectory"));
+  const trace = await readFile(
+      join(dir, "work/trajectory", traces.find(name => name.endsWith(".jsonl"))!), "utf8");
+  assert.match(trace, /"role":"toolResult"/);
+  assert.match(trace, /"name":"update_shared_context"/);
+  const overview = await readFile(join(output, "shared-context.md"), "utf8");
+  assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
+  assert.match(overview, /001 tune_parameters .*completed, 15 samples/);
+  assert.match(overview, /Validated selection:/);
+  assert.match(overview, /## Agent notes\n\nThe inliner thresholds were compared in trial 001/);
   assert.ok(!advertised.has("bash"));
   const history = JSON.parse(await readFile(join(output, "candidates.json"), "utf8"));
   assert.equal(history.length, 1);

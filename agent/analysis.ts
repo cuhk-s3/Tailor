@@ -208,6 +208,7 @@ export class SharedAnalysis {
     if (!build) {
       const m = this.manifest();
       return {
+        summary: "shared-context.md",
         conditions: m.conditions,
         inputs: page(m.inputs, offset),
         builds: page(m.builds, offset),
