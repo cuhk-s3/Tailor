@@ -124,6 +124,14 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   const history = JSON.parse(await readFile(join(output, "candidates.json"), "utf8"));
   assert.equal(history.length, 1);
   assert.equal(history[0].status, "completed", JSON.stringify(history));
-  assert.ok(history[0].best.candidate > 0);
+  const best = history[0].best;
+  const {samples} = JSON.parse(await readFile(join(best.bundle, "../measurement.json"), "utf8"));
+  const meanTime = (times: number[]) => {
+    assert.equal(times.length, 5);
+    return times.reduce((total, time) => total + time, 0) / times.length;
+  };
+  assert.equal(best.baseline, meanTime(samples.control));
+  assert.equal(best.candidate, meanTime(samples.candidate));
+  assert.equal(best.ratio, best.candidate / best.baseline);
   assert.equal(JSON.parse(await readFile(join(output, "result.json"), "utf8")).objective, "performance");
 });

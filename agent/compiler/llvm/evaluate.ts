@@ -109,11 +109,11 @@ export async function measure(
         if (i > 0) values.get(name)!.push(seconds);
       }
   }
-  const median = (name: string) => {
-    const a = [...values.get(name)!].sort((x, y) => x - y);
-    return a[Math.floor(a.length / 2)];
+  const mean = (name: string) => {
+    const samples = values.get(name)!;
+    return samples.reduce((sum, sample) => sum + sample, 0) / samples.length;
   };
-  const baseline = median("control"), candidate = control ? median("candidate") : baseline;
+  const baseline = mean("control"), candidate = control ? mean("candidate") : baseline;
   const analysis = {
     control: join(directory, "control/compile/analysis"),
     candidate: control ? join(directory, "candidate/compile/analysis") : undefined
