@@ -13,7 +13,7 @@ Use compiler_capabilities to discover the active backend. Select the least invas
 
 Use change_heuristic to edit a decision rule among legal alternatives. Choose its declared file scope and identify the invariant that must hold. Use change_optimization for changes to a transformation, lowering or generated code. Select the affected compiler region and explain which behavior could change and which project checks exercise it.
 
-Name a measured parent to extend a candidate. Source diffs are incremental against that parent's compiler tree. Inspect the compiler checkout and the parent's saved compiler.diff when composing edits. Treat a child's correctness burden as at least that of its parent.
+Name a measured parent to extend a candidate. Source diffs are incremental against that parent's compiler tree. Inspect the compiler checkout and the parent's saved compiler.diff when composing edits. If a patch fails to apply, read the named file and retry the same hypothesis with corrected context before moving on. Patch preparation uses no experiment rounds. Treat a child's correctness burden as at least that of its parent.
 
 Inspect failed builds and correctness checks. Compare passing candidates with the measured control. Complete the requested number of experiment rounds, then call finish for independent confirmation. Report the selected intervention level, validation coverage and measured result.`;
 

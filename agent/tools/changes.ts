@@ -1,6 +1,5 @@
 import {Type} from "typebox";
 import type {Session} from "../session.ts";
-import type {CustomizationBackend} from "../compiler/customization.ts";
 import {common, text, tool} from "./definition.ts";
 
 const proposal = {
@@ -13,28 +12,20 @@ const proposal = {
     description: "Incremental unified diff relative to the measured parent."
   })
 };
-export function sourceTools(s: Session, backend: CustomizationBackend) {
+export function sourceTools(s: Session) {
   return [
     tool(
         "change_heuristic",
-        "Change how the compiler ranks legal choices. Select a heuristic from compiler_capabilities. Only edits to its existing allowlisted files are accepted.",
+        "Implement a full decision rule for the observed opportunity. Combine the relevant decision features, profitability terms and affected cases within the selected heuristic scope. State the invariant and expected effect.",
         Type.Object({...proposal, heuristic: text}),
         (p, signal) => s.experiment(
-            "change_heuristic", p,
-            async (parent, sample) => {
-              await sample(await backend.change(parent, {heuristic: p.heuristic}, p.diff, signal));
-            },
-            signal)),
+            "change_heuristic", p, {scope: {heuristic: p.heuristic}, diff: p.diff}, signal)),
     tool(
         "change_optimization",
-        "Implement or revise an optimization within the selected middle-end or back-end region. Changes can affect legality, transformations or code generation.",
+        "Implement the full transformation or lowering hypothesis in the selected region. Cover the related patterns, legality conditions and code-generation changes together, and identify the project checks that exercise them.",
         Type.Object(
             {...proposal, region: Type.Union([Type.Literal("middle-end"), Type.Literal("back-end")])}),
-        (p, signal) => s.experiment(
-            "change_optimization", p,
-            async (parent, sample) => {
-              await sample(await backend.change(parent, {region: p.region}, p.diff, signal));
-            },
-            signal)),
+        (p, signal) =>
+            s.experiment("change_optimization", p, {scope: {region: p.region}, diff: p.diff}, signal)),
   ];
 }

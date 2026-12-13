@@ -11,6 +11,6 @@ export function compilerTools(s: Session) {
     capabilitiesTool(s.backend),
     ...analysisTools(s),
     ...tuningTools(s, s.backend),
-    ...sourceTools(s, s.backend),
+    ...sourceTools(s),
   ];
 }

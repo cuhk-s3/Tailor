@@ -198,6 +198,18 @@ test(
       assert.ok(child.patch.includes(cost) && child.patch.includes(backendFile));
       const grandchild = await toolchain.change(child, {heuristic: "inlining"}, diff(cost, 2, 4));
       assert.match(grandchild.patch, /int value = 4/);
+      const repaired = await toolchain.change(
+          child, {heuristic: "inlining"}, diff(cost, 2, 4).replace("@@ -1 +1 @@", "@@ -7,2 +7,2 @@"));
+      assert.equal(repaired.patch, grandchild.patch);
+      const repeat = diff(cost, 1, 2)
+                         .replace("+int value = 2;", "+int value = 2;\n+int value = 2;")
+                         .replace("@@ -1 +1 @@", "@@ -1 +1,2 @@");
+      const ambiguous = await toolchain.change(base, {heuristic: "inlining"}, repeat);
+      await assert.rejects(
+          toolchain.change(
+              ambiguous, {heuristic: "inlining"},
+              diff(cost, 2, 4).replace("@@ -1 +1 @@", "@@ -7,2 +7,2 @@")),
+          /Retry the same change/);
       await assert.rejects(
           toolchain.change(edit, {heuristic: "inlining"}, diff(backendFile, 1, 3)), /scope/);
       await assert.rejects(

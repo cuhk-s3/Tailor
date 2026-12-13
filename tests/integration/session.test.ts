@@ -113,7 +113,12 @@ int main(void) { return 0; }`);
         diff
       } as never,
       undefined, undefined, {} as never);
-  await submit(diff);
+  const badHeader = diff.replace("@@ -10,3 +10,3 @@", "@@ -1,4 +1,4 @@");
+  await assert.rejects(
+      submit(badHeader.replace("FIXTURE_POLICY=0", "STALE_CONTEXT")), /Retry the same change/);
+  assert.equal(s.remaining, 1);
+  assert.deepEqual(s.status().trials, []);
+  await submit(badHeader);
   const [trial] = s.status().trials;
   assert.equal(trial.id, "001");
   assert.equal(trial.status, "completed", trial.error);

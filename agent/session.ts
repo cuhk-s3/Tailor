@@ -2,7 +2,7 @@ import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
 import {copyFile, cp, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
 import {basename, dirname, join, resolve} from "node:path";
 import {contained, canonical} from "./paths.ts";
-import {effectiveLevel, Rejected, type Level, type Method, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
+import {effectiveLevel, Rejected, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
 export type {Recipe, Plan};
 export interface Options {
   project: string;
@@ -134,7 +134,10 @@ export class Session {
       return result;
     });
   }
-  async experiment(method: Method, p: Experiment, strategy: Strategy, signal?: AbortSignal) {
+  async experiment(method: Method, p: Experiment, proposal: Strategy|{
+    scope: Scope;
+    diff: string
+  }, signal?: AbortSignal) {
     return this.exclusive(async () => {
       if (!this.control || !this.setup || !this.remaining)
         throw new Error("Measured baseline and available budget required");
@@ -142,6 +145,16 @@ export class Session {
       await this.analysis.checkFeedback(p.feedback);
       const parent = p.parent ? this.candidates.get(p.parent) : this.control;
       if (!parent) throw new Error("Unknown measured parent");
+      const plan = structuredClone(parent.plan);
+      let strategy: Strategy;
+      if (typeof proposal === "function") {
+        strategy = proposal;
+      } else {
+        const changed = await this.backend.change(plan, proposal.scope, proposal.diff, signal);
+        strategy = async (_parent, sample) => {
+          await sample(changed);
+        };
+      }
       const historyFile = join(this.options.work, "candidates.json");
       let row = this.history.find(
           t => t.status === "blocked" && t.method === method &&
@@ -166,7 +179,7 @@ export class Session {
       let winner: Candidate|undefined;
       const setup = this.setup, control = this.control;
       try {
-        await strategy(structuredClone(parent.plan), async plan => {
+        await strategy(plan, async plan => {
           plan = {...plan, level: row.level};
           signal?.throwIfAborted();
           const sampleDir = join(dir, "sample-" + (++row.samples));

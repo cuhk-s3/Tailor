@@ -36,7 +36,7 @@ Pass-order tuning uses a separate catalog of production passes. The driver emits
 
 Use `change_heuristic` to revise how existing legal alternatives are ranked. The LLVM scopes cover inlining, live-interval priority, eviction and target cost estimates. For example, the `eviction` scope admits modifications to the existing RegAllocEvictionAdvisor.cpp. The request names the heuristic, describes the invariant it relies on and supplies an incremental source diff.
 
-The backend applies the parent diff and then the proposed change in a private Git index against the compiler's pinned revision. It checks every added, modified and deleted path against the actual parent tree. Heuristic changes admit content edits to existing allowlisted regular files only. File-level scope constrains where the implementation can change. The agent and reviewer must still check that the edited decision preserves legality.
+The backend applies the parent diff and then the proposed change in a private Git index against the compiler's pinned revision. When Git rejects a text edit to one existing file, the backend can correct hunk coordinates and counts if each old fragment matches the parent exactly once. If the edit still fails, the agent receives the Git error and can inspect the source and resubmit before the session allocates a trial ID or spends a round. The backend checks every added, modified and deleted path against the actual parent tree. Heuristic changes admit content edits to existing allowlisted regular files only. File-level scope constrains where the implementation can change. The agent and reviewer must still check that the edited decision preserves legality.
 
 ## Optimization changes
 
