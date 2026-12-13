@@ -1,5 +1,5 @@
 import {Type, type Static} from "typebox";
-import {type CustomizationBackend, IncompatibleParameters, validateValue, type ParameterValue, type Stage} from "../../compiler/customization.ts";
+import {type CustomizationBackend, IncompatibleParameters, validateValue, type ParameterValue, type Plan, type Stage} from "../../compiler/customization.ts";
 import type {Session} from "../../session.ts";
 import {common, text, tool} from "../definition.ts";
 import {gridPoints, minimumSearch, searchSize, tune, type Axis} from "./tuners.ts";
@@ -23,10 +23,39 @@ const dimension = Type.Union([
   Type.Object(
       {name: text, min: Type.Integer(), max: Type.Integer(), step: Type.Integer({minimum: 1})}, closed),
 ]);
+const pipelineTarget = Type.Optional(Type.Union([
+  Type.Object({scope: Type.Literal("project")}, closed),
+  Type.Object(
+      {scope: Type.Literal("file"), files: Type.Array(text, {minItems: 1, uniqueItems: true})}, closed)
+]));
 const stage = {
   scope: text,
   passes: Type.Array(text, many)
 };
+const passOrderRequest = Type.Union([
+  Type.Object(
+      {
+        mode: Type.Literal("manual"),
+        target: pipelineTarget,
+        order: Type.Array(Type.Object(stage, closed), many)
+      },
+      closed),
+  Type.Object(
+      {
+        ...automatic,
+        target: pipelineTarget,
+        stages: Type.Array(Type.Object({...stage, reorder: Type.Boolean()}, closed), many),
+        reorderStages: Type.Boolean()
+      },
+      closed),
+  Type.Object(
+      {
+        mode: Type.Literal("patch"),
+        target: Type.Object({scope: Type.Literal("function"), file: text, symbol: text}, closed),
+        diff: text
+      },
+      closed)
+]);
 function distinct(names: string[]) {
   if (new Set(names).size !== names.length) throw new Error("Repeated tuning parameter");
 }
@@ -180,36 +209,36 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
         }),
     tool(
         "tune_pass_order",
-        "Default to automatic tuning. Include all relevant passes and stages for the hypothesis. Explore the widest dependency-compatible set of orders across and within stages, with at least 15 configurations. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available. Reserve manual mode for an exact sequence strongly supported by evidence.",
-        Type.Object(
-            {
-              ...common,
-              request: Type.Union([
-                Type.Object(
-                    {mode: Type.Literal("manual"), order: Type.Array(Type.Object(stage, closed), many)},
-                    closed),
-                Type.Object(
-                    {
-                      ...automatic,
-                      stages: Type.Array(Type.Object({...stage, reorder: Type.Boolean()}, closed), many),
-                      reorderStages: Type.Boolean()
-                    },
-                    closed),
-              ])
-            }),
+        "Choose the target independently of the pass-manager stage scope. Use automatic tuning for project or file targets. For a named IR function use patch mode and edit only llvm/lib/Passes/PassBuilderPipelines.cpp to select the file and linkage name. Include all relevant passes and stages for the hypothesis. Explore the widest dependency-compatible set of orders across and within stages, with at least 15 configurations. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available. Reserve manual mode for an exact sequence strongly supported by evidence.",
+        Type.Object({...common, request: passOrderRequest}),
         async (p, signal) => {
           const req = p.request;
+          if (req.mode === "patch") {
+            const [file] = await s.analysis.projectFiles([req.target.file]);
+            return s.experiment(
+                "tune_pass_order", p,
+                {scope: {functionTarget: {file, symbol: req.target.symbol}}, diff: req.diff}, signal);
+          }
+          const files = req.target?.scope === "file" && await s.analysis.projectFiles(req.target.files);
+          function assign(parent: Plan, pipeline: string): Plan {
+            if (!files) return {...parent, pipeline};
+            const overrides = Object.fromEntries(files.map(file => [file, pipeline]));
+            return {...parent, filePipelines: {...parent.filePipelines, ...overrides}};
+          }
           if (req.mode === "manual") {
             const pipeline = backend.pipeline(req.order);
             return s.experiment("tune_pass_order", p, async (parent, sample) => {
-              await sample({...parent, pipeline});
+              await sample(assign(parent, pipeline));
             }, signal);
           }
           backend.pipeline(req.stages);
           const space = pipelineSearch(backend, req.stages, req.reorderStages, req.budget);
-          return s.experiment("tune_pass_order", p, (parent, sample, dir) =>
-              tune(req.tuner, space.axes, req.budget, dir,
-                   point => sample({...parent, pipeline: space.key(point)}), signal, space), signal);
+          return s.experiment(
+              "tune_pass_order", p,
+              (parent, sample, dir) => tune(
+                  req.tuner, space.axes, req.budget, dir,
+                  point => sample(assign(parent, space.key(point))), signal, space),
+              signal);
         }),
   ];
 }

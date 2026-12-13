@@ -15,6 +15,8 @@ export interface Plan {
   fileParameters?: Record<string, ParameterSettings>;
   level: Level;
   pipeline?: string;
+  filePipelines?: Record<string, string|null>;
+  functionTargets?: Record<string, string[]>;
   patch: string
 }
 export interface Recipe {
@@ -58,7 +60,7 @@ export interface Stage {
 export type Region = "middle-end"|"back-end";
 export type Scope = {
   heuristic: string
-}|{region: Region};
+}|{region: Region}|{functionTarget: {file: string; symbol: string}};
 export interface Domain {
   scope: string;
   syntax: string;

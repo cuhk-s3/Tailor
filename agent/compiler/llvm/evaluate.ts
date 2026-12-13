@@ -63,6 +63,8 @@ export async function measure(
     await mkdir(root);
     values.set(name, []);
     const build = [process.execPath, join(source, "run.ts"), "--work-dir", join(root, "compile")];
+    if (name === "control" && control && plan.functionTargets)
+      build.push("--trace-files", JSON.stringify(Object.keys(plan.functionTargets)));
     if (name === "candidate" && plan.patch && setup.sessionWork) {
       try {
         const clang = await incrementalCompiler(

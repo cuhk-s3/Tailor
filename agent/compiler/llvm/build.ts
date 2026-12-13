@@ -106,7 +106,7 @@ async function prepare(c: Toolchain, dir: string, work: string, patch: string) {
       source, c.revision, work, c.environment ?? {},
       patch.trim() ? join(dir, "compiler.diff") : undefined);
 }
-async function build(dir: string, work: string, preparedCompiler?: string) {
+async function build(dir: string, work: string, preparedCompiler?: string, traceFiles: string[] = []) {
   const config: Bundle = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
   await mkdir(work);
   const patch = await readFile(join(dir, "compiler.diff"), "utf8");
@@ -133,6 +133,9 @@ async function build(dir: string, work: string, preparedCompiler?: string) {
   const fileFlags =
       Object.fromEntries(Object.entries(config.plan.fileParameters ?? {})
                              .map(([file, settings]) => [resolve(project, file), flagsFor(settings)]));
+  const filePipelines =
+      Object.fromEntries(Object.entries(config.plan.filePipelines ?? {})
+                             .map(([file, pipeline]) => [resolve(project, file), pipeline]));
   await writeFile(driver, JSON.stringify({
     clang,
     opt: join(dirname(clang), "opt"),
@@ -140,6 +143,9 @@ async function build(dir: string, work: string, preparedCompiler?: string) {
     defaults: config.plan.flags,
     flags: flagsFor(),
     fileFlags,
+    filePipelines,
+    traceFiles: [...Object.keys(config.plan.functionTargets ?? {}), ...traceFiles].map(
+        file => resolve(project, file)),
     trace,
     analysis
   }));
@@ -164,14 +170,19 @@ async function build(dir: string, work: string, preparedCompiler?: string) {
   const invocations = await readFile(trace, "utf8");
   const entries = invocations.trimEnd().split("\n").map(line => JSON.parse(line));
   const applied = new Set(entries.map(entry => entry.tunedFile));
-  for (const file of Object.keys(fileFlags))
+  for (const file of new Set([...Object.keys(fileFlags), ...Object.keys(filePipelines)]))
     if (!applied.has(file)) throw new Error("No native object compiled with file settings for " + file);
-  const compiled = entries.some(entry => entry.input && entry.pipeline === config.plan.pipeline);
+  const compiled =
+      entries.some(entry => entry.input && (entry.tunedFile || entry.pipeline === config.plan.pipeline));
   if (!compiled) throw new Error("No native translation unit compiled by the selected driver");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [option, path, extra, prepared] = process.argv.slice(2);
-  if (option !== "--work-dir" || !path || (extra && (extra !== "--prepared-compiler" || !prepared)))
+  const [option, path, extra, value, ...rest] = process.argv.slice(2);
+  if (option !== "--work-dir" || !path || rest.length ||
+      (extra && (!["--prepared-compiler", "--trace-files"].includes(extra) || !value)))
     throw new Error("Usage: node run.ts --work-dir NEW_DIRECTORY");
-  await build(dirname(fileURLToPath(import.meta.url)), resolve(path), prepared);
+  await build(
+      dirname(fileURLToPath(import.meta.url)), resolve(path),
+      extra === "--prepared-compiler" ? value : undefined,
+      extra === "--trace-files" ? JSON.parse(value) : []);
 }

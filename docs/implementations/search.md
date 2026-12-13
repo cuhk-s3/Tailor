@@ -20,11 +20,15 @@ For either parameter tuning mode, an optional `files` array applies each assignm
 
 File settings follow the measured parent into child trials and the delivered compiler. For each selected native object job, Clang receives framework defaults, recipe arguments, global tuning arguments and file tuning arguments in that order. A file assignment replaces the global assignment for the same parameter name. Use options that preserve the native compile job. Linking uses the build-wide settings.
 
-Pass-order search counts distinct serialized pipelines. Repeated passes and equivalent stage orders count once. A space below the minimum is rejected before the trial starts. A grid can cover every ordering of a small group of passes in one round.
+Pass-order search counts distinct serialized pipelines. Repeated passes and equivalent stage orders count once. A space below the minimum is rejected before the trial starts. Manual and automatic requests accept a `target`. The default `{"scope":"project"}` sets the shared pipeline. A file target selects baseline translation units by source path. Each selected file's order overrides the project pipeline and is inherited by child trials. The driver runs opt once per native object job, including when a single driver invocation compiles several files. A stage's `scope` specifies the LLVM pass manager. A function stage visits eligible functions throughout each selected module.
 
 ```json
-{"rationale":"Compare all orders of scalar promotion and cleanup","request":{"mode":"automatic","tuner":"grid","budget":24,"reorderStages":false,"stages":[{"scope":"function","passes":["sroa","instcombine","simplifycfg","early-cse"],"reorder":true}]}}
+{"rationale":"Compare scalar cleanup orders in the decoder","request":{"target":{"scope":"file","files":["inflate.c"]},"mode":"automatic","tuner":"grid","budget":24,"reorderStages":false,"stages":[{"scope":"function","passes":["sroa","instcombine","simplifycfg","early-cse"],"reorder":true}]}}
 ```
+
+For one named function, use `request.mode` set to `patch` and a target such as `{"scope":"function","file":"deflate.c","symbol":"longest_match"}`. Supply an incremental unified diff in `request.diff`. The backend admits content edits only to `llvm/lib/Passes/PassBuilderPipelines.cpp`. Write the file and IR linkage-name guard in the patch and preserve the parent sequence for other functions. Each patch measures one candidate with the existing compiler rebuild and project checks. Its target translation unit uses the patched Clang pipeline, replacing any inherited explicit opt order on that file.
+
+The sample saves the pass-manager output for each declared target file under both `control/compile/analysis/unit-*/passes.log` and `candidate/compile/analysis/unit-*/passes.log`. Use the sibling `unit.json` to identify the source. Compare the target's pass sequence and neighboring functions in these traces. The path check constrains the LLVM source edit. The effect on individual functions depends on the patch.
 
 Use manual mode only when measurements or compiler analysis strongly support one exact parameter assignment or pass sequence. Cite that evidence in the request rationale.
 

@@ -124,6 +124,7 @@ test("both tuning targets support manual and delegated search without source edi
   const plans: Plan[] = [];
   const registry = compilerTools({
     backend,
+    analysis: {projectFiles: async () => ["hot.c"]},
     experiment: async (_m: string, _p: unknown, run: Strategy) =>
         run({...base, patch: "inherited"},
             async p => {
@@ -163,6 +164,19 @@ test("both tuning targets support manual and delegated search without source edi
   });
   assert.equal(plans[16].pipeline, "function(sroa,instcombine)");
   assert.equal(new Set(plans.slice(17).map(p => p.pipeline)).size, 15);
+  const fileTarget = {scope: "file", files: ["{project}/hot.c"]};
+  const fileStart = plans.length;
+  await call("tune_pass_order", {
+    mode: "automatic",
+    tuner: "grid",
+    budget: 15,
+    target: fileTarget,
+    reorderStages: false,
+    stages: [{...stage, passes: [...stage.passes, "simplifycfg", "gvn"], reorder: true}]
+  });
+  const local = plans.slice(fileStart);
+  assert.equal(new Set(local.map(plan => plan.filePipelines!["hot.c"])).size, 15);
+  assert.ok(local.every(plan => plan.pipeline === undefined));
   const repeated = {...stage, passes: ["sroa", "instcombine", "sroa", "instcombine"], reorder: true};
   const search = {mode: "automatic", tuner: "grid", budget: 32, reorderStages: false};
   await assert.rejects(call("tune_pass_order", {...search, stages: [repeated]}), /6 distinct pipelines/);
@@ -194,7 +208,8 @@ test(
       const git = (...args: string[]) => command(["git", "-C", root, ...args]);
       await git("init", "-q");
       const cost = "llvm/lib/Analysis/InlineCost.cpp", backendFile = "llvm/lib/CodeGen/Other.cpp";
-      for (const file of [cost, backendFile]) {
+      const pipelines = "llvm/lib/Passes/PassBuilderPipelines.cpp";
+      for (const file of [cost, backendFile, pipelines]) {
         await mkdir(dirname(join(root, file)), {recursive: true});
         await writeFile(join(root, file), "int value = 1;\n");
       }
@@ -212,6 +227,14 @@ test(
       const edit = await toolchain.change(base, {heuristic: "inlining"}, diff(cost, 1, 2));
       const child = await toolchain.change(edit, {region: "back-end"}, diff(backendFile, 1, 3));
       assert.ok(child.patch.includes(cost) && child.patch.includes(backendFile));
+      const scope = {functionTarget: {file: "hot.c", symbol: "hot"}};
+      const scoped =
+          await toolchain.change({...child, pipeline: "default<O2>"}, scope, diff(pipelines, 1, 2));
+      assert.deepEqual(scoped.functionTargets, {"hot.c": ["hot"]});
+      assert.deepEqual(scoped.filePipelines, {"hot.c": null});
+      assert.equal(scoped.pipeline, "default<O2>");
+      assert.ok(scoped.patch.includes(cost));
+      await assert.rejects(toolchain.change(scoped, scope, diff(cost, 2, 4)), /scope/);
       const grandchild = await toolchain.change(child, {heuristic: "inlining"}, diff(cost, 2, 4));
       assert.match(grandchild.patch, /int value = 4/);
       const repaired = await toolchain.change(

@@ -1,5 +1,5 @@
 // Clang remains responsible for option parsing, target selection and linking.
-import {appendFileSync, copyFileSync, existsSync, statSync, writeFileSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {appendFileSync, closeSync, openSync, copyFileSync, existsSync, statSync, writeFileSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
@@ -13,6 +13,8 @@ export interface Driver {
   defaults?: string[];
   flags: string[];
   fileFlags?: Record<string, string[]>;
+  filePipelines?: Record<string, string|null>;
+  traceFiles?: string[];
   analysis?: string;
   pipeline?: string
 }
@@ -48,19 +50,29 @@ export function irStages(job: string[], raw: string, optimized: string) {
   backend.splice(2, 0, "-disable-llvm-passes");
   return {frontend, backend, llvmOptions: job.flatMap((arg, i) => arg === "-mllvm" ? [job[i + 1]] : [])};
 }
-function execute(argv: string[]) {
-  const child = spawnSync(argv[0], argv.slice(1), {stdio: "inherit"});
-  if (child.error) throw child.error;
-  if (child.status !== 0) throw new Error(`${argv[0]} failed (${child.signal ?? child.status})`);
+function execute(argv: string[], trace?: string) {
+  const stderr = trace ? openSync(trace, "w") : undefined;
+  try {
+    const child =
+        spawnSync(argv[0], argv.slice(1), {stdio: ["inherit", "inherit", stderr ?? "inherit"]});
+    if (child.error) throw child.error;
+    if (child.status !== 0)
+      throw new Error(
+          `${argv[0]} failed (${child.signal ?? child.status})` +
+          (trace ? ". Diagnostics: " + trace : ""));
+  } finally {
+    if (stderr !== undefined) closeSync(stderr);
+  }
 }
 // Preserve a recipe's own remark destination. The analysis copy belongs to this native object job.
-function record(job: string[], dest: string) {
+function record(job: string[], dest: string, trace?: string) {
+  if (trace) job = [...job.slice(0, 2), "-fdebug-pass-manager", ...job.slice(2)];
   const existing = job.indexOf("-opt-record-file");
   if (existing < 0) {
-    execute([...job.slice(0, 2), "-opt-record-file", dest, ...job.slice(2)]);
+    execute([...job.slice(0, 2), "-opt-record-file", dest, ...job.slice(2)], trace);
     return;
   }
-  execute(job);
+  execute(job, trace);
   const fmt = job.indexOf("-opt-record-format");
   if ((fmt < 0 || job[fmt + 1] === "yaml") && existsSync(job[existing + 1]))
     copyFileSync(job[existing + 1], dest);
@@ -100,7 +112,9 @@ function drive() {
     const tunedFiles = commands.map(job => {
       if (!job.includes("-cc1") || !job.includes("-emit-obj")) return;
       const source = resolve(job.at(-1)!);
-      if (config.fileFlags && Object.hasOwn(config.fileFlags, source)) return source;
+      if (Object.hasOwn(config.fileFlags ?? {}, source) ||
+          Object.hasOwn(config.filePipelines ?? {}, source))
+        return source;
     });
     const scoped = tunedFiles.some(Boolean);
     if (!scoped && !config.pipeline &&
@@ -119,9 +133,9 @@ function drive() {
     for (const [index, original] of commands.entries()) {
       let job = original;
       const tunedFile = tunedFiles[index];
-      if (tunedFile) {
+      if (tunedFile && config.fileFlags && Object.hasOwn(config.fileFlags, tunedFile)) {
         // Reuse Clang's option lowering for this unit, keeping the original linker's object path.
-        const flags = config.fileFlags![tunedFile], key = JSON.stringify(flags);
+        const flags = config.fileFlags[tunedFile], key = JSON.stringify(flags);
         let scopedJobs = scopedPlans.get(key);
         if (!scopedJobs) {
           scopedJobs = clangJobs(invocation(flags), tmp);
@@ -140,25 +154,32 @@ function drive() {
         continue;
       }
       const dir = config.analysis && mkdtempSync(join(config.analysis, "unit-"));
-      if (config.pipeline) {
+      const source = resolve(job.at(-1)!);
+      const pipeline = config.filePipelines && Object.hasOwn(config.filePipelines, source) ?
+          config.filePipelines[source] ?? undefined :
+          config.pipeline;
+      const passTrace = dir && config.traceFiles?.includes(source) ? join(dir, "passes.log") : undefined;
+      if (pipeline) {
         execute(stages.frontend);
-        execute([
-          config.opt, ...stages.llvmOptions, "-verify-each", "-passes=" + config.pipeline,
-          ...(dir ? ["-pass-remarks-output=" + join(dir, "middle.yaml")] : []), raw, "-o", optimized
-        ]);
+        execute(
+            [
+              config.opt, ...stages.llvmOptions, "-verify-each", "-passes=" + pipeline,
+              ...(passTrace ? ["-debug-pass-manager"] : []),
+              ...(dir ? ["-pass-remarks-output=" + join(dir, "middle.yaml")] : []), raw, "-o", optimized
+            ],
+            passTrace);
         if (dir) copyFileSync(optimized, join(dir, "optimized.bc"));
         if (dir)
           record(stages.backend, join(dir, "codegen.yaml"));
         else
           execute(stages.backend);
       } else if (dir)
-        record(job, join(dir, "compile.yaml"));
+        record(job, join(dir, "compile.yaml"), passTrace);
       else
         execute(job);
       if (dir) {
         const output = job[job.indexOf("-o") + 1];
         if (output !== "-" && existsSync(output)) copyFileSync(output, join(dir, "object.o"));
-        const source = resolve(job.at(-1)!);
         const info = statSync(source, {throwIfNoEntry: false});
         const digest = info?.isFile() && info.size <= 64 * 1024 * 1024 ?
             createHash("sha256").update(readFileSync(source)).digest("hex") :
@@ -171,12 +192,10 @@ function drive() {
           target: job[job.indexOf("-triple") + 1],
           cpu: job.includes("-target-cpu") ? job[job.indexOf("-target-cpu") + 1] : "",
           features: job.flatMap((a, i) => a === "-target-feature" ? [job[i + 1]] : []),
-          pipeline: config.pipeline
+          pipeline
         }));
       }
-      appendFileSync(
-          config.trace,
-          JSON.stringify({input: job.at(-1), pipeline: config.pipeline, tunedFile}) + "\n");
+      appendFileSync(config.trace, JSON.stringify({input: job.at(-1), pipeline, tunedFile}) + "\n");
     }
   } finally {
     rmSync(tmp, {recursive: true, force: true});

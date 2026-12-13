@@ -4,7 +4,7 @@ CompilerAgent builds a customized compiler for a particular project and workload
 
 | Level | What can change | Tools |
 | --- | --- | --- |
-| Tuning | Build-wide or per-file parameter values and the order of existing optimization passes | `tune_parameters`, `tune_pass_order` |
+| Tuning | Build-wide or per-file parameters, and project-, file- or function-specific pass order | `tune_parameters`, `tune_pass_order` |
 | Heuristic | How the compiler chooses among legal alternatives, within specified implementation files | `change_heuristic` |
 | Optimization | The implementation of a middle-end transformation or back-end optimization | `change_optimization` |
 

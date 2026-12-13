@@ -1,7 +1,7 @@
 import test, {after} from "node:test";
 import {compilerFixture} from "../llvm-fixture.ts";
 import assert from "node:assert/strict";
-import {mkdtemp, mkdir, readFile, realpath, rm, writeFile} from "node:fs/promises";
+import {mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 
@@ -111,6 +111,61 @@ test("file tuning follows measured source paths through search, inheritance and 
   const replay = join(dir, "replay");
   await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);
   await command([join(replay, "build/app")]);
+});
+
+test("pass orders select individual native jobs and replay their file overrides", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "compiler-pass-target-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const project = join(root, "project");
+  for (const sub of ["hot", "cold"]) await mkdir(join(project, sub), {recursive: true});
+  await writeFile(join(project, "hot/unit.c"), "int twice(int x) { return x+x; }");
+  await writeFile(
+      join(project, "cold/unit.c"), "int twice(int); int main(void) { return twice(2)!=4; }");
+  const s = await Session.create(
+      {
+        project,
+        work: join(root, "work"),
+        output: join(root, "out"),
+        objective: "code-size",
+        limit: 2,
+        context: []
+      },
+      fixture.backend);
+  await s.establish({
+    build: [["{compiler}", "hot/unit.c", "cold/unit.c", "-o", "{build}/app"]],
+    tests: [["{build}/app"]],
+    artifact: "{build}/app"
+  });
+  const tool = compilerTools(s).find(t => t.name === "tune_pass_order")!;
+  const call = (request: object, parent?: string) => tool.execute(
+      "order", {parent, rationale: "Measure the selected pipeline", request} as never, undefined,
+      undefined, {} as never);
+  const order = [{scope: "function", passes: ["sroa"]}];
+  await assert.rejects(
+      call({mode: "manual", target: {scope: "file", files: ["unit.c"]}, order}), /baseline/);
+  await call({mode: "manual", target: {scope: "project"}, order});
+  await call(
+      {
+        mode: "manual",
+        target: {scope: "file", files: ["{project}/hot/unit.c"]},
+        order: [{scope: "function", passes: ["instcombine"]}]
+      },
+      "001");
+  const trial = s.status().trials[1];
+  assert.equal(trial.status, "completed", trial.error);
+  const replay = join(root, "replay");
+  await command([process.execPath, join(trial.best!.bundle, "run.ts"), "--work-dir", replay]);
+  await command([join(replay, "build/app")]);
+  const analysis = join(replay, "analysis");
+  const seen = new Map<string, string>();
+  for (const dir of await readdir(analysis)) {
+    const unit = JSON.parse(await readFile(join(analysis, dir, "unit.json"), "utf8"));
+    seen.set(unit.source, unit.pipeline);
+  }
+  assert.deepEqual(seen, new Map([
+                     [join(project, "hot/unit.c"), "function(instcombine)"],
+                     [join(project, "cold/unit.c"), "function(sroa)"]
+                   ]));
 });
 
 test("a source patch competes with the unmodified compiler at its pinned commit", async t => {

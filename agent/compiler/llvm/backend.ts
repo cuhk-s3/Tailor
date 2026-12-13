@@ -164,10 +164,23 @@ export function llvmBackend(
       if ("heuristic" in scope && !Object.hasOwn(heuristics, scope.heuristic))
         throw new Error("Unknown heuristic");
       const patch = await scopedDiff(compiler, parent.patch, delta, (path, addOrDelete) => {
+        if ("functionTarget" in scope)
+          return !addOrDelete && path === "llvm/lib/Passes/PassBuilderPipelines.cpp";
         if ("heuristic" in scope) return !addOrDelete && heuristics[scope.heuristic].includes(path);
         return regions[scope.region].some(prefix => path.startsWith(prefix)) &&
             /(?:\.(?:cpp|c|h|hpp|inc|td|def)|\/CMakeLists\.txt)$/.test(path);
       }, signal);
+      if ("functionTarget" in scope) {
+        const {file, symbol} = scope.functionTarget;
+        const previous = parent.functionTargets ?? {};
+        const symbols = Object.hasOwn(previous, file) ? previous[file] : [];
+        return {
+          ...parent,
+          patch,
+          filePipelines: {...parent.filePipelines, [file]: null},
+          functionTargets: {...previous, [file]: [...new Set([...symbols, symbol])]}
+        };
+      }
       return {...parent, patch};
     },
   };
