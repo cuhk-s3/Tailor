@@ -1,0 +1,88 @@
+import type {AnalysisProvider} from "../analysis.ts";
+export interface Toolchain {
+  executable: string;
+  version: string;
+  revision?: string;
+  source?: string;
+  sysroot?: string
+}
+export interface Plan {
+  flags: string[];
+  parameters: Record<string, string|string[]>;
+  level: Level;
+  pipeline?: string;
+  patch: string
+}
+export interface Recipe {
+  build: string[][];
+  tests: string[][];
+  artifact?: string;
+  benchmark?: string[]
+}
+export type Objective = "code-size"|"performance";
+export interface Setup {
+  project: string;
+  compiler: Toolchain;
+  objective: Objective;
+  recipe: Recipe
+}
+export interface Measurement {
+  baseline: number;
+  candidate: number;
+  ratio: number;
+  analysis?: {control: string; candidate?: string};
+  bundle: string
+}
+
+export class Rejected extends Error {}
+export type Method = "tune_parameters"|"tune_pass_order"|"change_heuristic"|"change_optimization";
+export type Level = "baseline"|"tuning"|"heuristic"|"optimization";
+const levels: Level[] = ["baseline", "tuning", "heuristic", "optimization"];
+export function effectiveLevel(parent: Level, method: Method): Level {
+  const change = method === "change_optimization" ? "optimization" :
+      method === "change_heuristic"               ? "heuristic" :
+                                                    "tuning";
+  return levels[Math.max(levels.indexOf(parent), levels.indexOf(change))];
+}
+export type Scalar = string|boolean|number;
+export type ParameterValue = Scalar|string[];
+export interface Stage {
+  scope: string;
+  passes: string[]
+}
+export type Region = "middle-end"|"back-end";
+export type Scope = {
+  heuristic: string
+}|{region: Region};
+export interface Domain {
+  scope: string;
+  syntax: string;
+  help: string;
+  kind: "value"|"switch"|"argv";
+  choices?: string[];
+}
+export interface CustomizationBackend {
+  name: string;
+  compiler: Toolchain;
+  analysis?: AnalysisProvider;
+  baseline(objective: Objective): Plan;
+  measure(setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal):
+      Promise<Measurement>;
+  parameters: Record<string, Domain>;
+  passes: Record<string, string[]>;
+  heuristics: Record<string, string[]>;
+  regions: Record<Region, string[]>;
+  configure(parent: Plan, values: Record<string, ParameterValue>): Plan;
+  pipeline(stages: Stage[]): string;
+  change(parent: Plan, scope: Scope, diff: string, signal?: AbortSignal): Promise<Plan>;
+}
+export class IncompatibleParameters extends Error {}
+export function validateValue(domains: Record<string, Domain>, name: string, value: ParameterValue) {
+  if (!Object.hasOwn(domains, name)) throw new Error("Unknown tuning parameter: " + name);
+  const domain = domains[name];
+  const valid = domain.kind === "argv" ? Array.isArray(value) :
+      domain.kind === "switch"         ? typeof value === "boolean" :
+      domain.choices                   ? domain.choices.includes(String(value)) :
+                                         !Array.isArray(value) || domain.scope !== "llvm";
+  if (!valid) throw new Error("Value outside the domain of " + name);
+}

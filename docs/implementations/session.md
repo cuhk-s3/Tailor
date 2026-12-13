@@ -1,0 +1,11 @@
+# Session and measurement
+
+The CLI binds the project's typed tools to one Pi session with sequential execution. The agent can inspect the project, compiler source and saved evidence. The session owns baseline selection, trial identifiers, budgets, scores and publication.
+
+The baseline freezes the project, compiler and recipe after a successful build, correctness checks and measurement. Build, test and benchmark commands are argument arrays launched from the project directory. Build recipes reference {project}, {build}, {compiler} and {cxx}. Each compiler wrapper inserts the selected optimization settings into Clang's arguments. For a CMake build, set CMAKE_C_COMPILER and CMAKE_CXX_COMPILER to the corresponding wrappers.
+
+Each sample builds a fresh control and candidate, runs the same correctness checks and records both measurements. The size metric sums Mach-O __text or ELF .text and .text.* sections in the selected artifact. Runtime uses one warm-up and five timed executions per variant. The evaluator alternates which variant runs first and compares their medians. A smaller candidate/control ratio wins.
+
+The session records the method of each trial and the highest customization level in its ancestry. The CLI option `-n` specifies the required number of counted experiments (default 5). Analysis, baseline measurement and final validation are outside this count. An experiment can measure several samples under a single ID. A result or candidate rejection charges the experiment once. A failure before any candidate outcome leaves the experiment blocked and the same request can retry. Each attempt retains compilation traces, command output and sample recipes under the session work directory. Tests and workloads run without network access and can write inside their own variant directory.
+
+Finish independently rebuilds and checks the best improving candidate against a fresh control. If the improvement disappears or the candidate fails its checks, finish validates the baseline for delivery. The output contains result.json, the recipe and toolchain in config.json, candidates.json, compiler.diff and a standalone TypeScript build runner with its dependencies. Replay requires the recorded project, toolchain and any source checkout used for the patch.

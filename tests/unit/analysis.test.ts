@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile} from "node:fs/promises";
+import {join, dirname} from "node:path";
+import {tmpdir} from "node:os";
+import {fileURLToPath} from "node:url";
+import {SharedAnalysis, deltas} from "../../agent/analysis.ts";
+import {llvmAnalysis} from "../../agent/compiler/llvm/remarks.ts";
+import {discover} from "../../agent/compiler/llvm/build.ts";
+import {command} from "../../agent/compiler/llvm/process.ts";
+
+test("join actual pass decisions with final codegen, paired measurements and external evidence", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "analysis-feedback-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const llvm = await discover();
+  const source = join(root, "loop.c");
+  await writeFile(
+      source,
+      "static int twice(int x){return x+x;} void kernel(int *p,int n){for(int i=0;i<n;i++)p[i]=twice(p[i]);}");
+  const inputs = join(root, "inputs");
+  await mkdir(inputs);
+  await writeFile(
+      join(inputs, "0-notes.opt.yaml"),
+      "--- !Missed\nPass: loop-vectorize\nName: Dependence\nFunction: kernel\nArgs: []\n...\n");
+  await command([llvm.executable, "-O2", "-S", source, "-o", join(inputs, "1-build.s")]);
+  const driver = fileURLToPath(new URL("../../agent/compiler/llvm/driver.ts", import.meta.url));
+  async function compile(name: string, pipeline?: string) {
+    const dir = join(root, name), analysis = join(dir, "analysis");
+    await mkdir(analysis, {recursive: true});
+    const cfg = join(dir, "driver.json");
+    await writeFile(cfg, JSON.stringify({
+      clang: llvm.executable,
+      opt: join(dirname(llvm.executable), "opt"),
+      trace: join(dir, "trace"),
+      analysis,
+      flags: ["-O3"],
+      pipeline
+    }));
+    await command([process.execPath, driver, cfg, "c", "-c", source, "-o", join(dir, "loop.o")]);
+    return analysis;
+  }
+  const control = await compile("control"),
+        candidate = await compile("candidate", "function(mem2reg,instcombine)");
+  const pool = new SharedAnalysis(root, root, llvmAnalysis);
+  await pool.initialize(["notes.opt.yaml", "build.s"]);
+  await pool.register(
+      "001.1",
+      {analysis: {control, candidate}, ratio: 1.1, candidate: 110, baseline: 100, bundle: root});
+  const [unit] = await llvmAnalysis.units(candidate, root);
+  assert.equal((await pool.lookup("kernel")).total, 4);
+  const view = await pool.analyze("001.1", unit.id, "kernel");
+  assert.equal(view.comparison.build, "001.1.control");
+  assert.ok(
+      view.controlFunction!.decisions.items.some(r => r.pass === "inline" && r.name === "Inlined"));
+  assert.ok(view.function!.metrics.instructions > 0 && view.function!.opcodes.total > 0);
+  assert.equal(
+      view.changes.items[0].metrics.instructions,
+      view.function!.metrics.instructions - view.controlFunction!.metrics.instructions);
+  assert.deepEqual(view.relatedInputs, ["input-0", "input-1"]);
+  assert.equal((await pool.lookup("kernel")).total, 4);
+  pool.validate([view.id, "input-0"]);
+  const feedback = {
+    report: view.id,
+    symbol: "kernel",
+    feature: "live vector values",
+    prediction: "lower register pressure"
+  };
+  await pool.checkFeedback(feedback);
+  const followed = await pool.follow("001.1.control", feedback);
+  assert.equal(followed.observed?.instructions, view.controlFunction!.metrics.instructions);
+  assert.ok(followed.report);
+  await assert.rejects(pool.checkFeedback({...feedback, symbol: "absent"}), /missing/);
+  assert.throws(() => pool.validate(["invented"]));
+  assert.equal((await pool.analyze("001.1", unit.id)).id, view.id);
+  assert.ok((await readFile(join(root, view.path), "utf8")).includes("optimized.bc"));
+  const [controlUnit] = await llvmAnalysis.units(control, root);
+  await cp(join(control, controlUnit.id), join(control, "unit-duplicate"), {recursive: true});
+  await pool.register(
+      "002.1", {analysis: {control, candidate}, ratio: 1, candidate: 1, baseline: 1, bundle: root});
+  const ambiguous = await pool.analyze("002.1", unit.id);
+  assert.equal(ambiguous.comparison, undefined);
+  assert.ok(ambiguous.issues.some((v: string) => v.includes("unique paired")));
+  assert.deepEqual(
+      deltas(
+          [{symbol: "f", metrics: {spills: 1}, decisions: [], machine: [], opcodes: {}}],
+          [{symbol: "f", metrics: {stackBytes: 8}, decisions: [], machine: [], opcodes: {}}])[0]
+          .metrics,
+      {});
+});

@@ -1,0 +1,345 @@
+import {createHash} from "node:crypto";
+import {mkdir, readFile, realpath, rename, writeFile} from "node:fs/promises";
+import {basename, join, relative, resolve} from "node:path";
+import {contained} from "./paths.ts";
+import type {Measurement} from "./compiler/customization.ts";
+
+export interface Feedback {
+  report: string;
+  symbol: string;
+  feature: string;
+  prediction: string
+}
+export interface Unit {
+  id: string;
+  source: string;
+  digest?: string;
+  target: string;
+  cpu: string;
+  features: string[];
+  pipeline?: string
+}
+function sameUnit(a: Unit, b: Unit) {
+  return !!a.digest && a.digest === b.digest && a.source === b.source && a.target === b.target &&
+      a.cpu === b.cpu && JSON.stringify(a.features) === JSON.stringify(b.features);
+}
+export interface Followup {
+  build: string;
+  report?: string;
+  observed?: Record<string, number>;
+  issue?: string
+}
+export interface Decision {
+  pass: string;
+  name: string;
+  kind: string;
+  location?: string;
+  args: Record<string, string>[]
+}
+export interface FunctionEvidence {
+  symbol: string;
+  decisions: Decision[];
+  machine: Decision[];
+  metrics: Record<string, number>;
+  opcodes: Record<string, number>
+}
+export interface Report {
+  functions: FunctionEvidence[];
+  artifacts: string[];
+  issues: string[]
+}
+export interface AnalysisProvider {
+  units(directory: string, project: string): Promise<Unit[]>;
+  symbols?(directory: string, unit: Unit, signal?: AbortSignal): Promise<Set<string>>;
+  collect(directory: string, unit: Unit): Promise<Report>;
+  importFile?(file: string): Promise<Report|undefined>;
+}
+interface Build {
+  id: string;
+  directory: string;
+  value: number;
+  paired?: string
+}
+interface Snapshot {
+  id: string;
+  origin: string;
+  path: string;
+  report?: string;
+  issue?: string
+}
+interface Entry {
+  id: string;
+  build: string;
+  unit: Unit;
+  path: string;
+  paired?: string
+}
+function page<T>(items: T[], offset = 0) {
+  return {total: items.length, items: items.slice(offset, offset + 50)};
+}
+export function deltas(current: FunctionEvidence[], prior: FunctionEvidence[]) {
+  const previous = new Map(prior.map(f => [f.symbol, f]));
+  const changes = current.map(f => {
+    const old = previous.get(f.symbol);
+    previous.delete(f.symbol);
+    const metrics: Record < string, number >= {};
+    if (old)
+      for (const [key, value] of Object.entries(f.metrics))
+        if (Object.hasOwn(old.metrics, key)) metrics[key] = value - old.metrics[key];
+    return {symbol: f.symbol, presence: old ? "both" : "candidate-only", metrics};
+  });
+  return [
+    ...changes,
+    ...Array.from(previous.keys(), symbol => ({symbol, presence: "control-only", metrics: {}}))
+  ];
+}
+export class SharedAnalysis {
+  private readonly builds = new Map<string, Build>();
+  private readonly symbols = new Map<string, Set<string>>();
+  private readonly reports = new Map<string, Entry>();
+  private readonly inputs: Snapshot[] = [];
+  private readonly work: string;
+  private readonly project: string;
+  private readonly provider?: AnalysisProvider;
+  private readonly conditions?: {backend: string; compilerVersion: string; objective: string};
+  constructor(work: string, project: string, provider?: AnalysisProvider, conditions?: {
+    backend: string; compilerVersion: string; objective: string
+  }) {
+    this.conditions = conditions;
+    this.work = work;
+    this.project = project;
+    this.provider = provider;
+  }
+  private async put(path: string, data: unknown) {
+    const file = join(this.work, path);
+    await writeFile(file + ".tmp", JSON.stringify(data, null, 2));
+    await rename(file + ".tmp", file);
+  }
+  manifest() {
+    return {
+      work: this.work,
+      conditions: this.conditions,
+      inputs: this.inputs,
+      builds: [...this.builds.values()].map(
+          ({directory, ...b}) => ({...b, directory: relative(this.work, directory)})),
+      reports: [...this.reports.values()]
+    };
+  }
+  private flush() {
+    return this.put("analysis/index.json", this.manifest());
+  }
+  async initialize(origins: string[]) {
+    await mkdir(join(this.work, "analysis"));
+    for (const [i, origin] of origins.entries()) {
+      const id = "input-" + i, path = join("inputs", i + "-" + basename(origin)),
+            item: Snapshot = {id, path, origin};
+      try {
+        const report = await this.provider?.importFile?.(join(this.work, path));
+        if (report) {
+          item.report = join("analysis", id + ".json");
+          await this.put(item.report, report);
+        }
+      } catch (e) {
+        item.issue = String(e);
+      }
+      this.inputs.push(item);
+    }
+    await this.flush();
+  }
+  async register(id: string, m: Measurement) {
+    if (!m.analysis) return;
+    const paired = m.analysis.candidate ? id + ".control" : undefined;
+    const add = async (key: string, directory: string, value: number, control?: string) => {
+      const dir = await realpath(directory);
+      if (!contained(this.work, dir)) throw new Error("Analysis directory escapes session");
+      this.builds.set(key, {id: key, directory: dir, value, paired: control});
+    };
+    if (paired) await add(paired, m.analysis.control, m.baseline);
+    await add(id, m.analysis.candidate ?? m.analysis.control, m.candidate, paired);
+    await this.flush();
+  }
+  validate(ids: string[] = []) {
+    for (const id of ids)
+      if (!this.inputs.some(i => i.id === id) && !this.reports.has(id))
+        throw new Error("Unknown shared evidence: " + id);
+  }
+  async checkFeedback(f?: Feedback) {
+    if (!f) return;
+    this.validate([f.report]);
+    const view = await this.view(f.report, f.symbol);
+    if (!view.function && !view.controlFunction)
+      throw new Error("Feedback symbol is missing from the cited report");
+  }
+  async follow(build: string, f: Feedback): Promise<Followup> {
+    const cited = this.reports.get(f.report);
+    if (!cited) return {build, issue: "External input has no verified translation-unit identity"};
+    const b = this.build(build), p = this.provider!;
+    const matches = (await p.units(b.directory, this.project)).filter(u => sameUnit(u, cited.unit));
+    const origin = (await p.units(this.build(cited.build).directory, this.project))
+                       .filter(u => sameUnit(u, cited.unit));
+    if (matches.length !== 1 || origin.length !== 1)
+      return {build, issue: "No unique translation unit matching cited evidence"};
+    const result = await this.analyze(build, matches[0].id, f.symbol);
+    return {
+      build,
+      report: result.id,
+      observed: result.function?.metrics,
+      issue: result.function ? undefined : "No candidate records for the cited symbol"
+    };
+  }
+  private build(id: string) {
+    const b = this.builds.get(id);
+    if (!b || !this.provider) throw new Error("Build has no registered analysis: " + id);
+    return b;
+  }
+  async catalog(build?: string, offset = 0) {
+    if (!build) {
+      const m = this.manifest();
+      return {
+        conditions: m.conditions,
+        inputs: page(m.inputs, offset),
+        builds: page(m.builds, offset),
+        reports: page(m.reports, offset)
+      };
+    }
+    const b = this.build(build);
+    return {
+      build,
+      paired: b.paired,
+      units: page(await this.provider!.units(b.directory, this.project), offset)
+    };
+  }
+  captured(id: string) {
+    const entry = this.reports.get(id);
+    if (!entry) throw new Error("Select a collected build report");
+    return {directory: this.build(entry.build).directory, unit: entry.unit};
+  }
+  async lookup(symbol: string, offset = 0, signal?: AbortSignal) {
+    const matches = [];
+    for (const entry
+             of [...this.inputs.map(i => ({id: i.id, path: i.report, source: i.origin})),
+                 ...Array.from(
+                     this.reports.values(), e => ({id: e.id, path: e.path, source: e.unit.source}))]) {
+      if (!entry.path) continue;
+      const report: Report = JSON.parse(await readFile(join(this.work, entry.path), "utf8"));
+      const row = report.functions.find(f => f.symbol === symbol);
+      if (row)
+        matches.push({
+          id: entry.id,
+          source: entry.source,
+          metrics: row.metrics,
+          decisions: row.decisions.length,
+          machine: row.machine.length
+        });
+    }
+    const indexed = new Set(Array.from(this.reports.values(), r => r.build + "/" + r.unit.id));
+    if (this.provider?.symbols)
+      for (const b of this.builds.values()) {
+        for (const unit of await this.provider.units(b.directory, this.project)) {
+          signal?.throwIfAborted();
+          const key = b.id + "/" + unit.id;
+          if (indexed.has(key)) continue;
+          let names = this.symbols.get(key);
+          if (!names) {
+            names = await this.provider.symbols(b.directory, unit, signal);
+            this.symbols.set(key, names);
+          }
+          if (names.has(symbol)) matches.push({build: b.id, unit: unit.id, source: unit.source});
+        }
+      }
+    return page(matches, offset);
+  }
+  async view(id: string, symbol?: string, offset = 0) {
+    const file = this.reports.get(id)?.path ?? this.inputs.find(i => i.id === id)?.report;
+    if (!file) throw new Error("No structured report for " + id);
+    const report = JSON.parse(await readFile(join(this.work, file), "utf8"));
+    const rows = report.functions as FunctionEvidence[];
+    const row = symbol ? rows.find(f => f.symbol === symbol) : undefined;
+    const controlRow: FunctionEvidence|undefined =
+        symbol && report.controlFunctions?.find((f: FunctionEvidence) => f.symbol === symbol);
+    const detail = (r?: FunctionEvidence) => r && {
+      symbol: r.symbol,
+      metrics: r.metrics,
+      opcodes: page(Object.entries(r.opcodes), offset),
+      decisions: page(r.decisions, offset),
+      machine: page(r.machine, offset)
+    };
+    const relatedInputs = [];
+    if (symbol)
+      for (const input of this.inputs) {
+        if (!input.report || input.id === id) continue;
+        const imported: Report = JSON.parse(await readFile(join(this.work, input.report), "utf8"));
+        if (imported.functions.some(f => f.symbol === symbol)) relatedInputs.push(input.id);
+      }
+    return {
+      id,
+      path: file,
+      build: report.build,
+      unit: report.unit,
+      conditions: report.build ? this.conditions : undefined,
+      artifacts: report.artifacts,
+      issues: report.issues,
+      comparison: report.comparison,
+      relatedInputs,
+      functions: symbol ? undefined :
+                          page(
+                              rows.map(f => ({
+                                         symbol: f.symbol,
+                                         metrics: f.metrics,
+                                         decisions: f.decisions.length,
+                                         machine: f.machine.length
+                                       })),
+                              offset),
+      function: detail(row),
+      controlFunction: detail(controlRow),
+      changes: report.changes &&
+          page(report.changes.filter((c: {symbol: string}) => !symbol || c.symbol === symbol), offset)
+    };
+  }
+  async analyze(buildId: string, unitId: string, symbol?: string, offset = 0) {
+    const build = this.build(buildId), provider = this.provider!;
+    const units = await provider.units(build.directory, this.project);
+    const unit = units.find(u => u.id === unitId);
+    if (!unit) throw new Error("Unknown unit in " + buildId);
+    const id =
+        "report-" + createHash("sha256").update(buildId + "/" + unitId).digest("hex").slice(0, 16);
+    if (!this.reports.has(id)) {
+      const report = await provider.collect(build.directory, unit);
+      const sources = (b: Build, r: Report) =>
+          r.artifacts.map(p => relative(this.work, resolve(b.directory, p)));
+      let comparison, changes, controlFunctions;
+      if (build.paired) {
+        const control = this.build(build.paired);
+        const matches =
+            (await provider.units(control.directory, this.project)).filter(u => sameUnit(u, unit));
+        if (matches.length === 1 && units.filter(u => sameUnit(u, unit)).length === 1) {
+          const prior = await provider.collect(control.directory, matches[0]);
+          controlFunctions = prior.functions;
+          changes = deltas(report.functions, prior.functions);
+          comparison = {
+            build: control.id,
+            unit: matches[0].id,
+            controlValue: control.value,
+            candidateValue: build.value,
+            artifacts: sources(control, prior),
+            issues: prior.issues
+          };
+        } else
+          report.issues.push("No unique paired translation unit with matching source and target");
+      }
+      const path = join("analysis", id + ".json");
+      await this.put(path, {
+        build: buildId,
+        unit,
+        ...report,
+        artifacts: sources(build, report),
+        comparison,
+        changes,
+        controlFunctions
+      });
+      this.reports.set(id, {id, build: buildId, unit, path, paired: comparison?.build});
+      await this.flush();
+    }
+    return this.view(id, symbol, offset);
+  }
+}

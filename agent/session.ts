@@ -1,0 +1,295 @@
+import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
+import {copyFile, cp, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
+import {basename, dirname, join, resolve} from "node:path";
+import {contained, canonical} from "./paths.ts";
+import {effectiveLevel, Rejected, type Level, type Method, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
+export type {Recipe, Plan};
+export interface Options {
+  project: string;
+  work: string;
+  output: string;
+  objective: Objective;
+  limit: number;
+  context: string[];
+}
+export interface Experiment {
+  parent?: string;
+  evidence?: string[];
+  feedback?: Feedback;
+  rationale: string
+}
+export type Sample = (plan: Plan) => Promise<number|undefined>;
+export type Strategy = (parent: Plan, sample: Sample, directory: string) => Promise<void>;
+interface Candidate {
+  plan: Plan;
+  result: Measurement
+}
+interface Trial {
+  id: string;
+  method: Method;
+  level: Level;
+  proposal: Experiment;
+  counted: boolean;
+  status: string;
+  samples: number;
+  best?: Measurement;
+  feedbackResults?: Followup[];
+  error?: string
+}
+async function save(path: string, value: unknown) {
+  await writeFile(path + ".tmp", JSON.stringify(value, null, 2) + "\n");
+  await rename(path + ".tmp", path);
+}
+export class Session {
+  readonly options: Options;
+  readonly analysis: SharedAnalysis;
+  readonly backend: CustomizationBackend;
+  get compiler(): Toolchain {
+    return this.backend.compiler;
+  }
+  private setup?: Setup;
+  private control?: Candidate;
+  private best?: string;
+  private readonly candidates = new Map<string, Candidate>();
+  private readonly history: Trial[] = [];
+  private busy = false;
+  finished = false;
+  private constructor(options: Options, backend: CustomizationBackend) {
+    this.options = options;
+    this.backend = backend;
+    this.analysis = new SharedAnalysis(options.work, options.project, backend.analysis, {
+      backend: backend.name,
+      compilerVersion: backend.compiler.version,
+      objective: options.objective
+    });
+  }
+  static async create(input: Options, backend: CustomizationBackend) {
+    const project = await realpath(input.project), work = await canonical(resolve(input.work)),
+          output = await canonical(resolve(input.output));
+    if (!(await stat(project)).isDirectory() || contained(work, output) || contained(output, work))
+      throw new Error("Invalid project or overlapping session paths");
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1)
+      throw new Error("Expected a positive experiment limit");
+    if (await stat(output).then(() => true, e => e.code === "ENOENT" ? false : Promise.reject(e)))
+      throw new Error("Output already exists");
+    await mkdir(dirname(work), {recursive: true});
+    await mkdir(work);
+    await mkdir(join(work, "inputs"));
+    await mkdir(join(work, "trials"));
+    for (const [i, path] of input.context.entries())
+      await copyFile(path, join(work, "inputs", i + "-" + basename(path)));
+    await save(join(work, "candidates.json"), []);
+    const session = new Session({...input, project, work, output}, backend);
+    await session.analysis.initialize(input.context);
+    return session;
+  }
+  get remaining() {
+    return this.options.limit - this.history.filter(t => t.counted).length;
+  }
+  status() {
+    return {
+      objective: this.options.objective,
+      backend: this.backend.name,
+      compiler: this.compiler,
+      baseline: this.control?.result,
+      best: this.best,
+      remaining: this.remaining,
+      finished: this.finished,
+      trials: this.history
+    };
+  }
+  private async exclusive<T>(fn: () => Promise<T>) {
+    if (this.busy || this.finished) throw new Error("Session is busy or finished");
+    this.busy = true;
+    try {
+      return await fn();
+    } finally {
+      this.busy = false;
+    }
+  }
+  async establish(recipe: Recipe, signal?: AbortSignal) {
+    return this.exclusive(async () => {
+      if (this.control) throw new Error("Baseline already established");
+      const args = recipe.build.flat();
+      if (!args.some(a => a.includes("{compiler}") || a.includes("{cxx}")) || !recipe.tests.length ||
+          recipe.tests.some(t => !t.length) || recipe.build.some(b => !b.length))
+        throw new Error("Supply a compiler, build commands and correctness checks");
+      if (this.options.objective === "performance" ? !recipe.benchmark?.length :
+                                                     !recipe.artifact?.startsWith("{build}/"))
+        throw new Error("Objective requires a benchmark command or a built artifact");
+      const setup = {
+        project: this.options.project,
+        objective: this.options.objective,
+        compiler: this.compiler,
+        recipe: structuredClone(recipe)
+      };
+      const plan = this.backend.baseline(this.options.objective);
+      const dir = await mkdtemp(join(this.options.work, "baseline-"));
+      const result = await this.backend.measure(setup, plan, dir, undefined, signal);
+      await save(join(this.options.work, "baseline.json"), {...setup, result});
+      await this.analysis.register("baseline", result);
+      this.control = {plan, result};
+      this.setup = setup;
+      return result;
+    });
+  }
+  async experiment(method: Method, p: Experiment, strategy: Strategy, signal?: AbortSignal) {
+    return this.exclusive(async () => {
+      if (!this.control || !this.setup || !this.remaining)
+        throw new Error("Measured baseline and available budget required");
+      this.analysis.validate(p.evidence);
+      await this.analysis.checkFeedback(p.feedback);
+      const parent = p.parent ? this.candidates.get(p.parent) : this.control;
+      if (!parent) throw new Error("Unknown measured parent");
+      const historyFile = join(this.options.work, "candidates.json");
+      let row = this.history.find(
+          t => t.status === "blocked" && t.method === method &&
+              JSON.stringify(t.proposal) === JSON.stringify(p));
+      if (!row) {
+        row = {
+          id: String(this.history.length + 1).padStart(3, "0"),
+          method,
+          level: effectiveLevel(parent.plan.level, method),
+          proposal: structuredClone(p),
+          counted: false,
+          status: "pending",
+          samples: 0
+        };
+        await mkdir(join(this.options.work, "trials", row.id));
+        this.history.push(row);
+      }
+      row.status = "pending";
+      delete row.error;
+      const dir = await mkdtemp(join(this.options.work, "trials", row.id, "attempt-"));
+      await save(historyFile, this.history);
+      let winner: Candidate|undefined;
+      const setup = this.setup, control = this.control;
+      try {
+        await strategy(structuredClone(parent.plan), async plan => {
+          plan = {...plan, level: row.level};
+          signal?.throwIfAborted();
+          const sampleDir = join(dir, "sample-" + (++row.samples));
+          await mkdir(sampleDir);
+          try {
+            const result =
+                await this.backend.measure(setup, plan, sampleDir, control.result.bundle, signal);
+            row.counted = true;
+            const build = row.id + "." + row.samples;
+            await this.analysis.register(build, result);
+            if (!winner || result.ratio < winner.result.ratio)
+              winner = {plan: structuredClone(plan), result};
+            if (p.feedback) {
+              const followup = await this.analysis.follow(build, p.feedback)
+                                   .catch(error => ({build, issue: String(error)}));
+              (row.feedbackResults ??= []).push(followup);
+            }
+            return result.ratio;
+          } catch (e) {
+            if (!(e instanceof Rejected)) throw e;
+            row.counted = true;
+            row.error = e.message;
+            await save(join(sampleDir, "rejection.json"), {error: e.message});
+            return undefined;
+          } finally {
+            await save(historyFile, this.history);
+          }
+        }, dir);
+        row.status = winner ? "completed" : "failed";
+      } catch (e) {
+        row.status = row.counted ? "partial" : "blocked";
+        row.error = String(e);
+      }
+      if (winner) {
+        row.best = winner.result;
+        this.candidates.set(row.id, winner);
+        if (winner.result.ratio < (this.best ? this.candidates.get(this.best)!.result.ratio : 1))
+          this.best = row.id;
+      }
+      await save(historyFile, this.history);
+      signal?.throwIfAborted();
+      return {trial: row, remaining: this.remaining, best: this.best};
+    });
+  }
+  async finish(signal?: AbortSignal) {
+    return this.exclusive(async () => {
+      if (!this.setup || !this.control) throw new Error("Establish a baseline first");
+      if (this.remaining > 0)
+        throw new Error(`Complete the remaining ${this.remaining} experiment(s) before calling finish`);
+      const validate = (c: Candidate, control?: string) =>
+          mkdtemp(join(this.options.work, "validation-"))
+              .then(dir => this.backend.measure(this.setup!, c.plan, dir, control, signal));
+      let result: Measurement|undefined, id = this.best;
+      if (id) {
+        try {
+          result = await validate(this.candidates.get(id)!, this.control.result.bundle);
+        } catch (e) {
+          if (!(e instanceof Rejected)) throw e;
+        }
+      }
+      if (!result || result.ratio >= 1) {
+        id = undefined;
+        result = await validate(this.control);
+      }
+      const summary = {
+        objective: this.options.objective,
+        backend: this.backend.name,
+        candidate: id ?? null,
+        experiments: this.options.limit - this.remaining,
+        level: id ? this.candidates.get(id)!.plan.level : "baseline",
+        baseline: result.baseline,
+        measured: result.candidate,
+        ratio: result.ratio,
+        validation: "passed"
+      };
+      await this.analysis.register("validation", result);
+      const output = this.options.output;
+      await mkdir(dirname(output), {recursive: true});
+      const staging = await mkdtemp(join(dirname(output), ".compiler-agent-"));
+      try {
+        await cp(result.bundle, staging, {recursive: true});
+        await save(join(staging, "result.json"), summary);
+        const history = structuredClone(this.history);
+        for (const trial of history) {
+          delete trial.proposal.evidence;
+          delete trial.proposal.feedback;
+          delete trial.feedbackResults;
+          if (trial.best) delete trial.best.analysis;
+        }
+        await save(join(staging, "candidates.json"), history);
+        if (await stat(output).then(() => true, e => e.code === "ENOENT" ? false : Promise.reject(e)))
+          throw new Error("Output already exists");
+        await rename(staging, output);
+      } finally {
+        await rm(staging, {recursive: true, force: true});
+      }
+      this.finished = true;
+      this.best = id;
+      return {...summary, output};
+    });
+  }
+  async evidence(path: string) {
+    const file = await realpath(resolve(this.options.work, path));
+    if (!contained(this.options.work, file) || !(await stat(file)).isFile())
+      throw new Error("Expected a session evidence file");
+    return file;
+  }
+  async inspect(area: string, path: string, offset = 0) {
+    const base =
+        ({project: this.options.project, evidence: this.options.work, compiler: this.compiler.source} as
+         Record<string, string|undefined>)[area];
+    if (!base) throw new Error("Unknown or unavailable area");
+    const target = await realpath(resolve(base, path));
+    if (!contained(base, target)) throw new Error("Path escapes area");
+    const info = await stat(target);
+    if (info.isDirectory()) return (await readdir(target)).sort().slice(offset, offset + 200);
+    if (!info.isFile()) throw new Error("Expected a regular file");
+    const f = await open(target);
+    try {
+      const b = Buffer.alloc(16000);
+      const r = await f.read(b, 0, b.length, offset);
+      return b.subarray(0, r.bytesRead).toString();
+    } finally {
+      await f.close();
+    }
+  }
+}

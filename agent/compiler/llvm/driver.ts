@@ -1,0 +1,158 @@
+// Clang remains responsible for option parsing, target selection and linking.
+import {appendFileSync, copyFileSync, existsSync, statSync, writeFileSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {tmpdir} from "node:os";
+import {join, resolve} from "node:path";
+import {spawnSync} from "node:child_process";
+import {pathToFileURL} from "node:url";
+
+export interface Driver {
+  clang: string;
+  opt: string;
+  trace: string;
+  flags: string[];
+  analysis?: string;
+  pipeline?: string
+}
+export function jobs(plan: string): string[][] {
+  return plan.split("\n").filter(line => /^\s+"/.test(line)).map(line => {
+    const words: string[] = [];
+    let rest = line.trim();
+    while (rest) {
+      const match = /^"((?:[^"\\]|\\.)*)"(?:\s+|$)/.exec(rest);
+      if (!match) throw new Error("Unsupported clang -### job: " + rest);
+      words.push(match[1].replace(/\\(["\\])/g, "$1"));
+      rest = rest.slice(match[0].length);
+    }
+    return words;
+  });
+}
+export function irStages(job: string[], raw: string, optimized: string) {
+  const lang = job.lastIndexOf("-x"), output = job.indexOf("-o"), action = job.indexOf("-emit-obj");
+  if (!job.includes("-cc1") || action < 0 || output < 0 || lang < 0 ||
+      !["c", "c++", "cpp-output", "c++-cpp-output", "objective-c", "objective-c++", "ir"].includes(
+          job[lang + 1]))
+    return;
+  if (lang + 3 !== job.length) throw new Error("Unrecognized cc1 input layout");
+  const frontend = [...job], backend = [...job];
+  frontend[action] = "-emit-llvm-bc";
+  frontend[output + 1] = raw;
+  backend[lang + 1] = "ir";
+  backend[lang + 2] = optimized;
+  for (const key of ["-dependency-file", "-MT", "-MQ"]) {
+    while (backend.includes(key)) backend.splice(backend.indexOf(key), 2);
+  }
+  frontend.splice(2, 0, "-disable-llvm-passes");
+  backend.splice(2, 0, "-disable-llvm-passes");
+  return {frontend, backend, llvmOptions: job.flatMap((arg, i) => arg === "-mllvm" ? [job[i + 1]] : [])};
+}
+function execute(argv: string[]) {
+  const child = spawnSync(argv[0], argv.slice(1), {stdio: "inherit"});
+  if (child.error) throw child.error;
+  if (child.status !== 0) throw new Error(`${argv[0]} failed (${child.signal ?? child.status})`);
+}
+// Preserve a recipe's own remark destination. The analysis copy belongs to this native object job.
+function record(job: string[], dest: string) {
+  const existing = job.indexOf("-opt-record-file");
+  if (existing < 0) {
+    execute([...job.slice(0, 2), "-opt-record-file", dest, ...job.slice(2)]);
+    return;
+  }
+  execute(job);
+  const fmt = job.indexOf("-opt-record-format");
+  if ((fmt < 0 || job[fmt + 1] === "yaml") && existsSync(job[existing + 1]))
+    copyFileSync(job[existing + 1], dest);
+}
+function drive() {
+  const [file, language, ...args] = process.argv.slice(2);
+  const config: Driver = JSON.parse(readFileSync(file, "utf8"));
+  const end = args.indexOf("--");
+  const flags = config.flags.length ?
+      ["--start-no-unused-arguments", ...config.flags, "--end-no-unused-arguments"] :
+      [];
+  args.splice(end < 0 ? args.length : end, 0, ...flags);
+  const argv = [config.clang, ...(language === "c++" ? ["--driver-mode=g++"] : []), ...args];
+  appendFileSync(config.trace, JSON.stringify({cwd: process.cwd(), argv}) + "\n");
+  if (args.some(a => ["-E", "-M", "-MM", "--version", "-###", "--help"].includes(a)))
+    return execute(argv);
+  const tmp = mkdtempSync(join(tmpdir(), "clang-"));
+  try {
+    const plan = spawnSync(
+        argv[0], ["-###", ...argv.slice(1)],
+        {env: {...process.env, TMPDIR: tmp}, encoding: "utf8", maxBuffer: 16 << 20});
+    if (plan.error) throw plan.error;
+    if (plan.status !== 0) throw new Error(plan.stderr);
+    const commands = jobs(plan.stderr);
+    const device = commands.some(
+        job => job.some(
+            a => a.startsWith("-flto") || a.includes("fopenmp-is-target-device") ||
+                a === "-fcuda-is-device"));
+    if (!config.pipeline &&
+        (!config.analysis || device ||
+         !commands.some(job => job.includes("-emit-obj") && job.includes("-cc1")))) {
+      execute(argv);
+      for (const job of commands) {
+        if (job.includes("-cc1") && (job.includes("-emit-obj") || job.includes("-emit-llvm-bc")))
+          appendFileSync(config.trace, JSON.stringify({input: job.at(-1)}) + "\n");
+      }
+      return;
+    }
+    if (!commands.length) return execute(argv);
+    if (device) throw new Error("Custom pipelines require native translation units");
+    for (const job of commands) {
+      const raw = join(tmp, "frontend.bc"), optimized = join(tmp, "optimized.bc");
+      const stages = irStages(job, raw, optimized);
+      if (!stages) {
+        execute(job);
+        continue;
+      }
+      const dir = config.analysis && mkdtempSync(join(config.analysis, "unit-"));
+      if (config.pipeline) {
+        execute(stages.frontend);
+        execute([
+          config.opt, ...stages.llvmOptions, "-verify-each", "-passes=" + config.pipeline,
+          ...(dir ? ["-pass-remarks-output=" + join(dir, "middle.yaml")] : []), raw, "-o", optimized
+        ]);
+        if (dir) copyFileSync(optimized, join(dir, "optimized.bc"));
+        if (dir)
+          record(stages.backend, join(dir, "codegen.yaml"));
+        else
+          execute(stages.backend);
+      } else if (dir)
+        record(job, join(dir, "compile.yaml"));
+      else
+        execute(job);
+      if (dir) {
+        const output = job[job.indexOf("-o") + 1];
+        if (output !== "-" && existsSync(output)) copyFileSync(output, join(dir, "object.o"));
+        const source = resolve(job.at(-1)!);
+        const info = statSync(source, {throwIfNoEntry: false});
+        const digest = info?.isFile() && info.size <= 64 * 1024 * 1024 ?
+            createHash("sha256").update(readFileSync(source)).digest("hex") :
+            undefined;
+        writeFileSync(join(dir, "unit.json"), JSON.stringify({
+          source,
+          digest,
+          cwd: process.cwd(),
+          job,
+          target: job[job.indexOf("-triple") + 1],
+          cpu: job.includes("-target-cpu") ? job[job.indexOf("-target-cpu") + 1] : "",
+          features: job.flatMap((a, i) => a === "-target-feature" ? [job[i + 1]] : []),
+          pipeline: config.pipeline
+        }));
+      }
+      appendFileSync(
+          config.trace, JSON.stringify({input: job.at(-1), pipeline: config.pipeline}) + "\n");
+    }
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    drive();
+  } catch (error) {
+    console.error(String(error));
+    process.exitCode = 1;
+  }
+}

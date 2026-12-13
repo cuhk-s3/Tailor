@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createServer} from "node:http";
+import type {AddressInfo} from "node:net";
+import {mkdtemp, mkdir, writeFile, readFile, rm} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
+
+// Exercise Pi's real provider adapter, schema registration, loop and delivery.
+// Only the model responses are scripted. Build, correctness and timings are real.
+test("unattended CLI exposes internal tools and publishes a measured performance bundle", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "compiler-cli-"));
+  const pi = join(dir, "pi"), project = join(dir, "project"), output = join(dir, "out");
+  await mkdir(pi);
+  await mkdir(project);
+  await writeFile(join(project, "main.c"), "int main(void) { return 0; }\n");
+  const calls: ([string, object]|null)[] = [
+    [
+      "baseline", {
+        build: [["{compiler}", "{project}/main.c", "-o", "{build}/app"]],
+        tests: [["{build}/app"]],
+        benchmark: ["{build}/app"]
+      }
+    ],
+    ["finish", {}],
+    null,
+    [
+      "tune_parameters", {
+        rationale: "Compare inliner thresholds",
+        request: {
+          mode: "automatic",
+          tuner: "grid",
+          budget: 2,
+          space: [{name: "inline-threshold", values: [25, 75]}]
+        }
+      }
+    ],
+    ["finish", {}],
+  ];
+  let turn = 0;
+  const advertised = new Set<string>();
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    for (const item of input.tools ?? []) advertised.add(item.function.name);
+    const call = calls[turn++];
+    res.writeHead(200, {"Content-Type": "text/event-stream"});
+    const chunk = (delta: object, finish: string|null) => {
+      const data = {
+        id: "response",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "test",
+        choices: [{index: 0, delta, finish_reason: finish}]
+      };
+      res.write("data: " + JSON.stringify(data) + "\n\n");
+    };
+    if (call)
+      chunk(
+          {
+            role: "assistant",
+            tool_calls: [{
+              index: 0,
+              id: "call" + turn,
+              type: "function",
+              function: {name: call[0], arguments: JSON.stringify(call[1])}
+            }]
+          },
+          null);
+    else
+      chunk({role: "assistant", content: "Experiment update."}, null);
+    chunk({}, call ? "tool_calls" : "stop");
+    res.end("data: [DONE]\n\n");
+  });
+  t.after(async () => {
+    server.close();
+    await rm(dir, {recursive: true, force: true});
+  });
+  await new Promise<void>((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", done);
+  });
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1";
+  await writeFile(join(pi, "models.json"), JSON.stringify({
+    providers: {
+      localtest: {
+        baseUrl: url,
+        api: "openai-completions",
+        apiKey: "test",
+        models: [{id: "test", contextWindow: 32768, maxTokens: 4096}],
+      }
+    }
+  }));
+  await promisify(execFile)(
+      process.execPath,
+      [
+        "agent/main.ts", "-C", project, "--objective", "performance", "-n", "1", "--output", output,
+        "--work-dir", join(dir, "work"), "--no-tui", "-m", "localtest/test"
+      ],
+      {env: {...process.env, PI_CODING_AGENT_DIR: pi}, timeout: 90000});
+  assert.ok(advertised.has("tune_pass_order"));
+  assert.ok(!advertised.has("bash"));
+  const history = JSON.parse(await readFile(join(output, "candidates.json"), "utf8"));
+  assert.equal(history.length, 1);
+  assert.equal(history[0].status, "completed", JSON.stringify(history));
+  assert.ok(history[0].best.candidate > 0);
+  assert.equal(JSON.parse(await readFile(join(output, "result.json"), "utf8")).objective, "performance");
+});

@@ -1,0 +1,84 @@
+import {mkdtemp, readFile, realpath} from "node:fs/promises";
+import {dirname, join, relative} from "node:path";
+import type {Session} from "../../session.ts";
+import {irStages} from "./driver.ts";
+import {isolated} from "./evaluate.ts";
+import {evidenceFile} from "./remarks.ts";
+
+type View = "ir"|"inline-cost"|"instruction-cost"|"mir-after-greedy"|"assembly"|"symbols";
+interface Analysis {
+  report: string;
+  view: View;
+  costKind?: string;
+  symbol?: string
+}
+export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
+  const {directory, unit} = s.analysis.captured(p.report);
+  const root = await mkdtemp(join(s.options.work, "detail-"));
+  const log = join(root, "report.txt"), bin = dirname(s.compiler.executable);
+  const captured = (name: string) => evidenceFile(directory, join(unit.id, name));
+  const {job, cwd} = JSON.parse(await readFile(await captured("unit.json"), "utf8")) as {
+    job: string[];
+    cwd: string
+  };
+  const raw = join(root, "ir.bc"), stages = irStages(job, raw, "");
+  if (!stages) throw new Error("Expected a native object job");
+  let file: string, origin: string;
+  if (p.view === "assembly" || p.view === "symbols") {
+    file = await captured("object.o");
+    origin = "captured object";
+  } else if (unit.pipeline && p.view !== "inline-cost") {
+    file = await captured("optimized.bc");
+    origin = "captured optimized bitcode";
+  } else {
+    const frontend = stages.frontend;
+    frontend[0] = (await realpath(job[0])) === s.compiler.executable ?
+        s.compiler.executable :
+        await s.evidence(join(dirname(directory), "llvm-build/bin/clang"));
+    for (const key
+             of ["-dependency-file", "-MT", "-MQ", "-serialize-diagnostic-file", "-opt-record-file",
+                 "-opt-record-format", "-opt-record-passes"])
+      while (frontend.includes(key)) frontend.splice(frontend.indexOf(key), 2);
+    if (p.view !== "inline-cost") frontend.splice(frontend.indexOf("-disable-llvm-passes"), 1);
+    await isolated(frontend, root, cwd, join(root, "frontend.log"), signal);
+    file = raw;
+    origin = p.view === "inline-cost" ? "frontend IR replay" : "optimized IR replay";
+  }
+  const argv = analysisCommand(bin, file, p, stages.llvmOptions);
+  await isolated(argv, root, root, log, signal);
+  const path = relative(s.options.work, log);
+  return {report: p.report, origin, tool: argv[0], path, preview: await s.inspect("evidence", path)};
+}
+export function analysisCommand(
+    bin: string, file: string, p: Pick<Analysis, "view"|"symbol"|"costKind">,
+    llvmOptions: string[] = []) {
+  let argv: string[];
+  switch (p.view) {
+    case "assembly":
+      argv = ["llvm-objdump", ...(p.symbol ? ["--disassemble-symbols=" + p.symbol] : ["-d"]), file];
+      break;
+    case "symbols":
+      argv = ["llvm-nm", "--demangle", file];
+      break;
+    case "ir":
+      argv = ["opt", "-S", file, "-o", "-"];
+      break;
+    case "inline-cost":
+      argv = ["opt", ...llvmOptions, "-passes=function(print<inline-cost>)", "-disable-output", file];
+      break;
+    case "instruction-cost":
+      argv = [
+        "opt", ...llvmOptions, "-cost-kind=" + (p.costKind ?? "throughput"),
+        "-passes=function(print<cost-model>)", "-disable-output", file
+      ];
+      break;
+    case "mir-after-greedy":
+      argv = [
+        "llc", ...llvmOptions.filter(option => !option.startsWith("-regalloc=")), "-regalloc=greedy",
+        "-stop-after=greedy", file, "-o", "-"
+      ];
+      break;
+  }
+  argv[0] = join(bin, argv[0]);
+  return argv;
+}
