@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {compileLLVM, incrementalCompiler, llvmTargets} from "./incremental.ts";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import type {Plan, Recipe, Toolchain} from "../customization.ts";
+import type {ParameterSettings, Plan, Recipe, Toolchain} from "../customization.ts";
 import {command} from "./process.ts";
 
 export interface Bundle {
@@ -125,16 +125,21 @@ async function build(dir: string, work: string, preparedCompiler?: string) {
   const trace = join(work, "invocations.jsonl"), driver = join(work, "driver.json");
   const analysis = join(work, "analysis");
   await mkdir(analysis);
-  const flags = [
-    ...config.plan.flags,
-    ...Object.entries(config.plan.parameters)
-        .flatMap(([k, v]) => Array.isArray(v) ? v : ["-mllvm", `-${k}=${v}`])
-  ];
+  function flagsFor(local: ParameterSettings = {}) {
+    const global = Object.entries(config.plan.parameters).filter(([key]) => !Object.hasOwn(local, key));
+    return [...global, ...Object.entries(local)].flatMap(
+        ([key, value]) => Array.isArray(value) ? value : ["-mllvm", `-${key}=${value}`]);
+  }
+  const fileFlags =
+      Object.fromEntries(Object.entries(config.plan.fileParameters ?? {})
+                             .map(([file, settings]) => [resolve(project, file), flagsFor(settings)]));
   await writeFile(driver, JSON.stringify({
     clang,
     opt: join(dirname(clang), "opt"),
     pipeline: config.plan.pipeline,
-    flags,
+    defaults: config.plan.flags,
+    flags: flagsFor(),
+    fileFlags,
     trace,
     analysis
   }));
@@ -157,10 +162,11 @@ async function build(dir: string, work: string, preparedCompiler?: string) {
     });
   }
   const invocations = await readFile(trace, "utf8");
-  const compiled = invocations.trimEnd().split("\n").some(line => {
-    const entry = JSON.parse(line);
-    return entry.input && entry.pipeline === config.plan.pipeline;
-  });
+  const entries = invocations.trimEnd().split("\n").map(line => JSON.parse(line));
+  const applied = new Set(entries.map(entry => entry.tunedFile));
+  for (const file of Object.keys(fileFlags))
+    if (!applied.has(file)) throw new Error("No native object compiled with file settings for " + file);
+  const compiled = entries.some(entry => entry.input && entry.pipeline === config.plan.pipeline);
   if (!compiled) throw new Error("No native translation unit compiled by the selected driver");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

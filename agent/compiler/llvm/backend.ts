@@ -4,7 +4,7 @@ import {command} from "./process.ts";
 import {fileURLToPath} from "node:url";
 import {measure} from "./evaluate.ts";
 import {discover} from "./build.ts";
-import {type Toolchain, type CustomizationBackend, type Domain, type Region, IncompatibleParameters, validateValue} from "../customization.ts";
+import {type Toolchain, type CustomizationBackend, type Domain, type ParameterSettings, type Region, IncompatibleParameters, validateValue} from "../customization.ts";
 import {scopedDiff} from "./source.ts";
 
 import {parseOptions, parameterArgs} from "./options.ts";
@@ -99,25 +99,41 @@ export function llvmBackend(
     passes,
     heuristics,
     regions,
-    configure(parent, values) {
+    configure(parent, values, files) {
       if (!Object.keys(values).length) throw new Error("Supply at least one parameter");
-      const settings = {...parent.parameters};
       for (const [key, value] of Object.entries(values)) validateValue(parameters, key, value);
-      if (greedy.some(key => Object.hasOwn(values, key))) {
-        const inherited = settings.regalloc;
-        const allocator = Array.isArray(inherited) ? inherited.at(-1)?.split("=").at(-1) : inherited;
-        if ((values.regalloc ?? allocator ?? "greedy") !== "greedy")
-          throw new IncompatibleParameters("Selected policy requires greedy allocation");
-        settings.regalloc = parameterArgs(parameters.regalloc, "greedy");
+      function update(previous: ParameterSettings, global?: ParameterSettings) {
+        const settings = {...previous};
+        if (greedy.some(key => Object.hasOwn(values, key))) {
+          const inherited = settings.regalloc ?? global?.regalloc;
+          const allocator = Array.isArray(inherited) ? inherited.at(-1)?.split("=").at(-1) : inherited;
+          if ((values.regalloc ?? allocator ?? "greedy") !== "greedy")
+            throw new IncompatibleParameters("Selected policy requires greedy allocation");
+          settings.regalloc = parameterArgs(parameters.regalloc, "greedy");
+        }
+        if (values.regalloc && values.regalloc !== "greedy") {
+          for (const key of greedy) {
+            if (global)
+              settings[key] = [];
+            else
+              delete settings[key];
+          }
+        }
+        for (const [key, value] of Object.entries(values)) {
+          delete settings[key];
+          settings[key] = parameterArgs(parameters[key], value);
+        }
+        return settings;
       }
-      if (values.regalloc && values.regalloc !== "greedy")
-        for (const key of greedy) delete settings[key];
-      for (const [key, value] of Object.entries(values)) {
-        // Explicit child arguments take precedence over inherited arguments.
-        delete settings[key];
-        settings[key] = parameterArgs(parameters[key], value);
-      }
-      return {...parent, parameters: settings};
+      if (!files) return {...parent, parameters: update(parent.parameters)};
+      const fileParameters = parent.fileParameters ?? {};
+      const changed = Object.fromEntries(files.map(
+          file =>
+              [file,
+               update(
+                   Object.hasOwn(fileParameters, file) ? fileParameters[file] : {},
+                   parent.parameters)]));
+      return {...parent, fileParameters: {...fileParameters, ...changed}};
     },
     pipeline(stages) {
       if (!stages.length) throw new Error("Expected a nonempty pass order");

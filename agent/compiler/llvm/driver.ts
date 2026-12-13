@@ -10,7 +10,9 @@ export interface Driver {
   clang: string;
   opt: string;
   trace: string;
+  defaults?: string[];
   flags: string[];
+  fileFlags?: Record<string, string[]>;
   analysis?: string;
   pipeline?: string
 }
@@ -63,31 +65,45 @@ function record(job: string[], dest: string) {
   if ((fmt < 0 || job[fmt + 1] === "yaml") && existsSync(job[existing + 1]))
     copyFileSync(job[existing + 1], dest);
 }
+function clangJobs(argv: string[], tmp: string) {
+  const plan = spawnSync(
+      argv[0], ["-###", ...argv.slice(1)],
+      {env: {...process.env, TMPDIR: tmp}, encoding: "utf8", maxBuffer: 16 << 20});
+  if (plan.error) throw plan.error;
+  if (plan.status !== 0 || /^clang[^:]*: error:/m.test(plan.stderr)) throw new Error(plan.stderr);
+  return jobs(plan.stderr);
+}
 function drive() {
   const [file, language, ...args] = process.argv.slice(2);
   const config: Driver = JSON.parse(readFileSync(file, "utf8"));
   const end = args.indexOf("--");
-  const flags = config.flags.length ?
-      ["--start-no-unused-arguments", ...config.flags, "--end-no-unused-arguments"] :
-      [];
-  args.splice(end < 0 ? args.length : end, 0, ...flags);
-  const argv = [config.clang, ...(language === "c++" ? ["--driver-mode=g++"] : []), ...args];
+  function invocation(flags: string[]) {
+    const guarded = (options: string[]) =>
+        options.length ? ["--start-no-unused-arguments", ...options, "--end-no-unused-arguments"] : [];
+    const pos = end < 0 ? args.length : end;
+    return [
+      config.clang, ...(language === "c++" ? ["--driver-mode=g++"] : []),
+      ...guarded(config.defaults ?? []), ...args.slice(0, pos), ...guarded(flags), ...args.slice(pos)
+    ];
+  }
+  const argv = invocation(config.flags);
   appendFileSync(config.trace, JSON.stringify({cwd: process.cwd(), argv}) + "\n");
   if (args.some(a => ["-E", "-M", "-MM", "--version", "-###", "--help"].includes(a)))
     return execute(argv);
   const tmp = mkdtempSync(join(tmpdir(), "clang-"));
   try {
-    const plan = spawnSync(
-        argv[0], ["-###", ...argv.slice(1)],
-        {env: {...process.env, TMPDIR: tmp}, encoding: "utf8", maxBuffer: 16 << 20});
-    if (plan.error) throw plan.error;
-    if (plan.status !== 0) throw new Error(plan.stderr);
-    const commands = jobs(plan.stderr);
+    const commands = clangJobs(argv, tmp);
     const device = commands.some(
         job => job.some(
             a => a.startsWith("-flto") || a.includes("fopenmp-is-target-device") ||
                 a === "-fcuda-is-device"));
-    if (!config.pipeline &&
+    const tunedFiles = commands.map(job => {
+      if (!job.includes("-cc1") || !job.includes("-emit-obj")) return;
+      const source = resolve(job.at(-1)!);
+      if (config.fileFlags && Object.hasOwn(config.fileFlags, source)) return source;
+    });
+    const scoped = tunedFiles.some(Boolean);
+    if (!scoped && !config.pipeline &&
         (!config.analysis || device ||
          !commands.some(job => job.includes("-emit-obj") && job.includes("-cc1")))) {
       execute(argv);
@@ -98,8 +114,25 @@ function drive() {
       return;
     }
     if (!commands.length) return execute(argv);
-    if (device) throw new Error("Custom pipelines require native translation units");
-    for (const job of commands) {
+    if (device) throw new Error("Custom pipelines and file settings require native translation units");
+    const scopedPlans = new Map<string, string[][]>();
+    for (const [index, original] of commands.entries()) {
+      let job = original;
+      const tunedFile = tunedFiles[index];
+      if (tunedFile) {
+        // Reuse Clang's option lowering for this unit, keeping the original linker's object path.
+        const flags = config.fileFlags![tunedFile], key = JSON.stringify(flags);
+        let scopedJobs = scopedPlans.get(key);
+        if (!scopedJobs) {
+          scopedJobs = clangJobs(invocation(flags), tmp);
+          scopedPlans.set(key, scopedJobs);
+        }
+        job = scopedJobs[index];
+        if (scopedJobs.length !== commands.length || !job?.includes("-cc1") ||
+            !job.includes("-emit-obj") || job.at(-1) !== original.at(-1) || !job.includes("-o"))
+          throw new Error("File settings must preserve the native object job for " + tunedFile);
+        job[job.indexOf("-o") + 1] = original[original.indexOf("-o") + 1];
+      }
       const raw = join(tmp, "frontend.bc"), optimized = join(tmp, "optimized.bc");
       const stages = irStages(job, raw, optimized);
       if (!stages) {
@@ -142,7 +175,8 @@ function drive() {
         }));
       }
       appendFileSync(
-          config.trace, JSON.stringify({input: job.at(-1), pipeline: config.pipeline}) + "\n");
+          config.trace,
+          JSON.stringify({input: job.at(-1), pipeline: config.pipeline, tunedFile}) + "\n");
     }
   } finally {
     rmSync(tmp, {recursive: true, force: true});

@@ -8,9 +8,11 @@ export interface Toolchain {
   environment?: Record<string, string>;
   sysroot?: string
 }
+export type ParameterSettings = Record<string, string|string[]>;
 export interface Plan {
   flags: string[];
-  parameters: Record<string, string|string[]>;
+  parameters: ParameterSettings;
+  fileParameters?: Record<string, ParameterSettings>;
   level: Level;
   pipeline?: string;
   patch: string
@@ -75,7 +77,7 @@ export interface CustomizationBackend {
   passes: Record<string, string[]>;
   heuristics: Record<string, string[]>;
   regions: Record<Region, string[]>;
-  configure(parent: Plan, values: Record<string, ParameterValue>): Plan;
+  configure(parent: Plan, values: Record<string, ParameterValue>, files?: string[]): Plan;
   pipeline(stages: Stage[]): string;
   change(parent: Plan, scope: Scope, diff: string, signal?: AbortSignal): Promise<Plan>;
 }

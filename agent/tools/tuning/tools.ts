@@ -80,6 +80,12 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
         "Measure one explicit compiler configuration, or delegate a bounded parameter space to a tuner. Use compiler_capabilities for names and domains.",
         Type.Object({
           ...common,
+          files: Type.Optional(Type.Array(text, {
+            minItems: 1,
+            uniqueItems: true,
+            description:
+                "Project-relative sources from analysis_context for the baseline. Omit for build-wide tuning."
+          })),
           request: Type.Union([
             Type.Object(
                 {mode: Type.Literal("manual"), settings: Type.Array(entry, {minItems: 1})}, closed),
@@ -87,12 +93,13 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           ])
         }),
         async (p, signal) => {
+          const files = p.files && await s.analysis.projectFiles(p.files);
           const req = p.request;
           if (req.mode === "manual") {
             distinct(req.settings.map(e => e.name));
             const values = Object.fromEntries(req.settings.map(e => [e.name, e.value]));
             return s.experiment("tune_parameters", p, async (parent, sample) => {
-              await sample(backend.configure(parent, values));
+              await sample(backend.configure(parent, values, files));
             }, signal);
           }
           distinct(req.space.map(e => e.name));
@@ -103,7 +110,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
                 const values = Object.fromEntries(axes.map((a, i) => [a.name, a.value(indices[i])]));
                 let plan;
                 try {
-                  plan = backend.configure(parent, values);
+                  plan = backend.configure(parent, values, files);
                 } catch (e) {
                   if (e instanceof IncompatibleParameters) return undefined;
                   throw e;

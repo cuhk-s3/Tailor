@@ -192,6 +192,18 @@ export class SharedAnalysis {
     if (!b || !this.provider) throw new Error("Build has no registered analysis: " + id);
     return b;
   }
+  async projectFiles(files: string[]) {
+    const baseline = this.build("baseline");
+    const units = await this.provider!.units(baseline.directory, this.project);
+    const measured = new Set(units.map(u => u.source));
+    const paths = files.map(file => file.replace(/^\{project\}\//, ""));
+    for (const path of paths)
+      if (!measured.has("{project}/" + path))
+        throw new Error("Expected a project source captured in the baseline: " + path);
+    if (!paths.length || new Set(paths).size !== paths.length)
+      throw new Error("Expected distinct baseline source files");
+    return paths;
+  }
   async catalog(build?: string, offset = 0) {
     if (!build) {
       const m = this.manifest();

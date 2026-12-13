@@ -62,6 +62,57 @@ test(
       await command([join(dir, "replay/build/app")]);
     });
 
+test("file tuning follows measured source paths through search, inheritance and replay", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "compiler-file-tuning-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const project = join(dir, "project"), output = join(dir, "out");
+  for (const sub of ["decoder", "other"]) await mkdir(join(project, sub), {recursive: true});
+  await writeFile(join(project, "decoder/unit.c"), [
+    "#if defined(LOCAL) && (defined(GLOBAL) || !defined(__OPTIMIZE__))",
+    "#error \"file options must override the global assignment and recipe -O0\"", "#endif",
+    "#ifndef LOCAL", `void padding(void) { ${"__asm__(\"nop\");".repeat(512)} }`, "#endif",
+    "#ifndef EXTRA", `void extra(void) { ${"__asm__(\"nop\");".repeat(128)} }`, "#endif",
+    "int decoder(void) { return 7; }"
+  ].join("\n"));
+  await writeFile(join(project, "other/unit.c"), [
+    "#if defined(LOCAL) || defined(EXTRA) || defined(__OPTIMIZE__)",
+    "#error \"settings leaked or recipe -O0 was overridden\"", "#endif",
+    "int decoder(void); int main(void) { return decoder() != 7; }"
+  ].join("\n"));
+  const s = await Session.create(
+      {project, output, work: join(dir, "work"), objective: "code-size", limit: 3, context: []},
+      fixture.backend);
+  await s.establish({
+    build: [["{compiler}", "-O0", "decoder/unit.c", "other/unit.c", "-o", "{build}/app"]],
+    tests: [["{build}/app"]],
+    artifact: "{build}/app"
+  });
+  const tool = compilerTools(s).find(t => t.name === "tune_parameters")!;
+  const call = (files: string[]|undefined, request: object, parent?: string) => tool.execute(
+      "trial", {files, parent, rationale: "Test scoped options", request} as never, undefined, undefined,
+      {} as never);
+  const manual = {mode: "manual", settings: [{name: "driver:argv", value: ["-DLOCAL", "-O2"]}]};
+  await assert.rejects(call(["unit.c"], manual), /captured in the baseline/);
+  await call(undefined, {mode: "manual", settings: [{name: "driver:argv", value: ["-DGLOBAL", "-O0"]}]});
+  await call(["{project}/decoder/unit.c"], manual, "001");
+  await call(
+      ["decoder/unit.c"], {
+        mode: "automatic",
+        tuner: "grid",
+        budget: 15,
+        space:
+            [{name: "frontend:argv", values: Array.from({length: 15}, (_, i) => ["-D", "EXTRA=" + i])}]
+      },
+      "002");
+  assert.deepEqual(
+      s.status().trials.map(t => [t.status, t.samples]),
+      [["completed", 1], ["completed", 1], ["completed", 15]]);
+  assert.equal((await s.finish()).candidate, "003");
+  const replay = join(dir, "replay");
+  await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);
+  await command([join(replay, "build/app")]);
+});
+
 test("a source patch competes with the unmodified compiler at its pinned commit", async t => {
   const project = await mkdtemp(join(tmpdir(), "compiler-pinned-"));
   t.after(() => rm(project, {recursive: true, force: true}));

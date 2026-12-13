@@ -14,11 +14,13 @@ A manual request measures exactly the declared parameter assignment or pass sequ
 {"rationale":"Simplify promoted registers before global cleanup","request":{"mode":"manual","order":[{"scope":"function","passes":["sroa","instcombine"]},{"scope":"module","passes":["globaldce"]}]}}
 ```
 
-Automatic parameter tuning takes discrete choices or an inclusive integer range with a positive step. Automatic pass tuning takes stages, a per-stage permission to reorder passes, and a separate permission to reorder whole stages. Every permutation preserves pass membership and pass-manager nesting. The sample budget limits tuner proposals within a single session experiment.
+For either parameter tuning mode, an optional `files` array applies each assignment to the listed project sources. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
 
 ```json
-{"rationale":"Explore inliner sensitivity","request":{"mode":"automatic","tuner":"optuna","budget":8,"space":[{"name":"inline-threshold","min":25,"max":125,"step":25}]}}
+{"rationale":"Measure decoder loop unrolling","files":["inflate.c"],"request":{"mode":"automatic","tuner":"grid","budget":16,"space":[{"name":"unroll-threshold","min":0,"max":300,"step":20}]}}
 ```
+
+File settings follow the measured parent into child trials and the delivered compiler. For each selected native object job, Clang receives framework defaults, recipe arguments, global tuning arguments and file tuning arguments in that order. A file assignment replaces the global assignment for the same parameter name. Use options that preserve the native compile job. Linking uses the build-wide settings.
 
 ```json
 {"rationale":"Measure the interaction of two cleanup passes","request":{"mode":"automatic","tuner":"grid","budget":2,"reorderStages":false,"stages":[{"scope":"function","passes":["instcombine","simplifycfg"],"reorder":true}]}}
@@ -28,7 +30,7 @@ Grid search enumerates points in declaration order, with the first dimension var
 
 The LLVM backend reads the source-built Clang driver's hidden help, cc1 help and LLVM's hidden option help. Search `compiler_capabilities` by `scope` (driver, frontend or llvm) and `query`; use the returned name in manual settings or automatic dimensions. Driver and frontend keys include their full help spelling, such as `driver:-fvectorize` and `frontend:-D <macro>=<value>`. LLVM options use names such as `unroll-threshold`. The framework forwards frontend arguments through -Xclang and LLVM arguments through -mllvm.
 
-For driver and frontend switches, true emits the named switch and false omits it. To explicitly disable a default use the compiler's negative spelling. For value-taking options supply one value per operand, using an array for multiple operands. Exact argument vectors in `driver:argv`, `frontend:argv` or `llvm:argv` support repeated options and spellings absent from help. For example, an automatic dimension `{"name":"driver:argv","values":[[],["-O2"],["-O3","-funroll-loops"]]}` compares three argument vectors. The installed compiler, target and frozen project checks determine which configurations build and pass.
+For driver and frontend switches, true emits the named switch and false omits it. To explicitly disable a default use the compiler's negative spelling. For value-taking options supply one value per operand, using an array for multiple operands. Exact argument vectors in `driver:argv`, `frontend:argv` or `llvm:argv` support repeated options and spellings absent from help. For example, an automatic dimension `{"name":"driver:argv","values":[[],["-O2"],["-O3","-funroll-loops"]]}` compares three argument vectors. The selected compiler, target and frozen project checks determine which configurations build and pass.
 
 Pass-order tuning uses a separate catalog of production passes. The driver emits frontend bitcode, runs the selected pipeline with verification after each pass, then emits native objects using Clang's target options. Pass ordering covers ordinary native object jobs. A legal pass can still expose a compiler bug, and IR verification checks structure rather than program equivalence.
 

@@ -5,7 +5,7 @@ export const systemPrompt =
 
 Use analysis_context to discover supplied inputs and measured translation units, or search by linkage name across builds. Use analyze_unit to examine one function's optimization decisions, backend costs and emitted instructions alongside its paired control. Drill down with analysis_detail if the aggregate leaves a specific question open. Imported files have independent provenance.
 
-Consider different compiler settings for individual source files when the workload suggests they could improve the project objective. For example, a hot compute kernel may benefit from vectorization while cold initialization code may benefit from smaller code. Where the build supports per-file flags, express those choices in the build recipe before establishing the baseline. The LLVM tuning tools apply their settings across the build. Judge the combined configuration by measuring the whole project.
+Use tune_parameters with files when a measured opportunity is specific to one or more translation units. Select project sources from analysis_context for the baseline. For example, tune vectorization for a compute kernel or inlining for cold initialization code. Omit files for build-wide parameter tuning. Measure the effect on the whole project.
 
 When backend evidence motivates an upstream change, attach feedback to the experiment. Cite its report and function, name a feature available at the upstream decision, and predict a later observation. Check that prediction on the resulting sample and its control. Treat whole-workload time and function-local static costs as separate observations.
 
