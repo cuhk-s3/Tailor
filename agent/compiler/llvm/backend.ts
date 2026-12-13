@@ -1,6 +1,6 @@
 import {llvmAnalysis} from "./remarks.ts";
 import {dirname, join, resolve} from "node:path";
-import {command} from "./process.ts";
+import {command, CommandError} from "./process.ts";
 import {fileURLToPath} from "node:url";
 import {measure} from "./evaluate.ts";
 import {discover} from "./build.ts";
@@ -67,18 +67,28 @@ export async function openLLVM(
   ]);
   const registered = new Set(
       registry.out.split("\n").filter(line => /^\s+/.test(line)).map(line => line.trim().split("<")[0]));
+  const opt = join(dirname(compiler.executable), "opt");
+  const aliases = [...supportedPasses.module.filter(name => name.startsWith("default<")),
+                   "instcombine<no-verify-fixpoint>"];
+  if (registry.out) {
+    await Promise.all(aliases.map(async name => {
+      try {
+        await command([opt, "-passes=" + name, "-disable-output", "-"], {input: "; probe\n"});
+        registered.add(name);
+      } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+      }
+    }));
+  }
   const parameters = {
     ...parseOptions("driver", driver.out + driver.err),
     ...parseOptions("frontend", frontend.out + frontend.err),
     ...parseOptions("llvm", help.out + help.err)
   };
-  const passes = Object.fromEntries(
-      Object.entries(supportedPasses)
-          .map(
-              ([scope, list]) =>
-                  [scope,
-                   list.filter(
-                       name => registered.has(name) || (registry.out && name.startsWith("default<")))]));
+  const passes = Object.fromEntries(Object.entries(supportedPasses).map(
+      ([scope, names]) => [scope, names.filter(name => registered.has(name))]));
+  if (registered.has("instcombine<no-verify-fixpoint>"))
+    passes.function.push("instcombine<no-verify-fixpoint>");
   return llvmBackend(compiler, parameters, passes);
 }
 export function llvmBackend(

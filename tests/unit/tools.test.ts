@@ -142,10 +142,10 @@ test("both tuning targets support manual and delegated search without source edi
   await tuneParams({
     mode: "automatic",
     tuner: "grid",
-    budget: 2,
-    space: [{name: "inline-threshold", min: 10, max: 30, step: 10}]
+    budget: 15,
+    space: [{name: "inline-threshold", min: 10, max: 150, step: 10}]
   });
-  assert.deepEqual(plans.map(p => p.parameters), [
+  assert.deepEqual(plans.slice(0, 3).map(p => p.parameters), [
     {regalloc: ["-mllvm", "--regalloc=basic"]},
     {"inline-threshold": ["-mllvm", "--inline-threshold=10"]},
     {"inline-threshold": ["-mllvm", "--inline-threshold=20"]}
@@ -157,13 +157,29 @@ test("both tuning targets support manual and delegated search without source edi
   await call("tune_pass_order", {
     mode: "automatic",
     tuner: "grid",
-    budget: 8,
-    stages: [{...stage, reorder: true}],
+    budget: 15,
+    stages: [{...stage, passes: [...stage.passes, "simplifycfg", "gvn"], reorder: true}],
     reorderStages: false
   });
-  assert.deepEqual(
-      plans.slice(3).map(p => p.pipeline),
-      ["function(sroa,instcombine)", "function(sroa,instcombine)", "function(instcombine,sroa)"]);
+  assert.equal(plans[16].pipeline, "function(sroa,instcombine)");
+  assert.equal(new Set(plans.slice(17).map(p => p.pipeline)).size, 15);
+  const repeated = {...stage, passes: ["sroa", "instcombine", "sroa", "instcombine"], reorder: true};
+  const search = {mode: "automatic", tuner: "grid", budget: 32, reorderStages: false};
+  await assert.rejects(call("tune_pass_order", {...search, stages: [repeated]}), /6 distinct pipelines/);
+  const before = plans.length;
+  await call(
+      "tune_pass_order", {...search, stages: [{...repeated, passes: [...repeated.passes, "gvn"]}]});
+  assert.equal(plans.length - before, 30);
+  assert.equal(new Set(plans.slice(before).map(plan => plan.pipeline)).size, 30);
+  const moduleStage = {scope: "module", passes: ["globaldce"], reorder: false};
+  await assert.rejects(
+      call("tune_pass_order", {
+        ...search,
+        reorderStages: true,
+        stages:
+            [moduleStage, {...moduleStage, passes: ["globaldce", "globaldce"]}, moduleStage, moduleStage]
+      }),
+      /1 distinct pipelines/);
   assert.ok(plans.every(p => p.patch === "inherited"));
   assert.throws(() => backend.pipeline([{scope: "module", passes: ["extract-blocks"]}]));
   assert.equal(effectiveLevel("optimization", "tune_parameters"), "optimization");
@@ -229,28 +245,45 @@ test(
 
 test("Optuna receives measured scores and pruned trials", async t => {
   try {
-    await command(["optuna", "--version"]);
+    await command(["python3", "-c", "import optuna"]);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      t.skip("optional Optuna executable unavailable");
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" ||
+        String(e).includes("No module named 'optuna'")) {
+      t.skip("optional Optuna Python package unavailable");
       return;
     }
     throw e;
   }
   const root = await mkdtemp(join(tmpdir(), "compiler-optuna-"));
   t.after(() => rm(root, {recursive: true, force: true}));
-  let calls = 0;
-  await tune(
-      "optuna", [{name: "threshold", size: 8}], 3, root, async () => ++calls === 1 ? undefined : 0.9);
+  const points = new Set<number>();
+  // Many positional proposals render the same pipeline. Each distinct replacement must
+  // receive its own score in the study.
+  const axes = [{name: "position", size: 1000}];
+  const identity = ([point]: number[]) => String(Math.min(14, point));
+  const reserve = new Map(Array.from({length: 15}, (_, i) => [String(i), [i]] as [string, number[]]));
+  await assert.rejects(tune("optuna", axes, 14, root, async () => 0), /budget/);
+  await assert.rejects(tune("optuna", [{name: "small", size: 8}], 15, root, async () => 0), /space/);
+  await tune("optuna", axes, 15, root, async ([point]) => {
+    const pipeline = Number(identity([point]));
+    assert.ok(!points.has(pipeline));
+    points.add(pipeline);
+    return points.size === 1 ? undefined : pipeline;
+  }, undefined, {key: identity, reserve});
+  assert.equal(points.size, 15);
   const {out} = await command([
-    "optuna", "trials", "--storage", "sqlite:///" + join(root, "optuna.db"), "--study-name",
-    "customization", "-f", "json"
+    "python3", "-c",
+    [
+      "import json, optuna, sys",
+      "s = optuna.load_study(storage=sys.argv[1], study_name='customization')",
+      "print(json.dumps([dict(state=t.state.name, value=t.value, params=t.params) for t in s.trials]))"
+    ].join("\n"),
+    "sqlite:///" + join(root, "optuna.db")
   ]);
   const rows = JSON.parse(out);
-  assert.equal(rows.length, 3);
   assert.equal(rows[0].state, "PRUNED");
   for (const row of rows)
-    if (row.state === "COMPLETE") assert.equal(row.value, 0.9);
+    if (row.state === "COMPLETE") assert.equal(row.value, Math.min(14, row.params.position));
 });
 
 test(

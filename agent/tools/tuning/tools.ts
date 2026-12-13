@@ -2,7 +2,7 @@ import {Type, type Static} from "typebox";
 import {type CustomizationBackend, IncompatibleParameters, validateValue, type ParameterValue, type Stage} from "../../compiler/customization.ts";
 import type {Session} from "../../session.ts";
 import {common, text, tool} from "../definition.ts";
-import {tune, type Axis} from "./tuners.ts";
+import {gridPoints, minimumSearch, searchSize, tune, type Axis} from "./tuners.ts";
 
 const closed = {
   additionalProperties: false
@@ -11,7 +11,7 @@ const scalar = Type.Union([Type.Number(), Type.Boolean(), Type.String(), Type.Ar
 const automatic = {
   mode: Type.Literal("automatic"),
   tuner: Type.Union([Type.Literal("grid"), Type.Literal("optuna")]),
-  budget: Type.Integer({minimum: 1, maximum: 64})
+  budget: Type.Integer({minimum: minimumSearch, maximum: 64})
 };
 const entry = Type.Object({name: text, value: scalar}, closed);
 const many = {
@@ -73,11 +73,70 @@ export function orderSpace(stages: (Stage&{reorder: boolean})[], reorderStages: 
   };
 }
 
+// Emit one mixed-radix point per multiset permutation. Equal remaining items are interchangeable.
+function*
+    permutationPoints(items: string[], enabled: boolean, blocks = false, previous = ""):
+        Generator<number[]> {
+  if (!enabled || items.length < 2) {
+    yield [];
+    return;
+  }
+  // Adjacent module fragments that commute have a single rendered order. Skip equivalent
+  // suffixes and keep a canonical order inside each contiguous run of such fragments.
+  const commutes = (a: string, b: string) => a + "," + b === b + "," + a;
+  if (blocks && items.every(item => commutes(item, items[0]))) {
+    yield Array<number>(items.length - 1).fill(0);
+    return;
+  }
+  const seen = new Set<string>();
+  for (const [index, item] of items.entries()) {
+    if (seen.has(item) || (blocks && item < previous && commutes(previous, item))) continue;
+    seen.add(item);
+    const rest = items.slice();
+    rest.splice(index, 1);
+    for (const suffix of permutationPoints(rest, true, blocks, item)) yield [index, ...suffix];
+  }
+}
+
+function pipelineSearch(
+    backend: CustomizationBackend, stages: (Stage&{reorder: boolean})[], reorderStages: boolean,
+    budget: number) {
+  const space = orderSpace(stages, reorderStages);
+  const key = (point: number[]) => backend.pipeline(space.order(point));
+  const reserve = new Map<string, number[]>();
+  // Keep at most one budget's worth of distinct fallbacks. Optuna can still propose any point
+  // in the full space, including orders far beyond this prefix.
+  const blockDigits = reorderStages ? stages.length - 1 : 0;
+  function collect(index: number, digits: number[]) {
+    if (index < stages.length) {
+      for (const permutation of permutationPoints(stages[index].passes, stages[index].reorder)) {
+        collect(index + 1, [...digits, ...permutation]);
+        if (reserve.size === budget) break;
+      }
+      return;
+    }
+    const initial = Array<number>(blockDigits).fill(0);
+    const blocks = space.order([...initial, ...digits]).map(stage => backend.pipeline([stage]));
+    for (const prefix of permutationPoints(blocks, reorderStages, true)) {
+      const point = [...prefix, ...digits];
+      reserve.set(key(point), point);
+      if (reserve.size === budget) break;
+    }
+  }
+  const positions = space.axes.reduce((n, axis) => Math.min(budget, n * axis.size), 1);
+  for (const point of gridPoints(space.axes, positions)) reserve.set(key(point), point);
+  if (reserve.size < positions) collect(0, []);
+  if (reserve.size < minimumSearch)
+    throw new Error(
+        `Search space has ${reserve.size} distinct pipelines; at least ${minimumSearch} required`);
+  return {axes: space.axes, key, reserve};
+}
+
 export function tuningTools(s: Session, backend: CustomizationBackend) {
   return [
     tool(
         "tune_parameters",
-        "Measure one explicit compiler configuration, or delegate a bounded parameter space to a tuner. Use compiler_capabilities for names and domains.",
+        "Default to automatic tuning. Combine as many relevant interacting parameters, flags and values as the hypothesis supports. Search broad ranges together in at least 15 configurations. Reserve manual mode for an exact assignment strongly supported by evidence.",
         Type.Object({
           ...common,
           files: Type.Optional(Type.Array(text, {
@@ -104,6 +163,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           }
           distinct(req.space.map(e => e.name));
           const axes = req.space.map(d => parameterAxis(backend, d));
+          searchSize(axes, req.budget);
           return s.experiment(
               "tune_parameters", p,
               (parent, sample, dir) => tune(req.tuner, axes, req.budget, dir, async indices => {
@@ -120,7 +180,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
         }),
     tool(
         "tune_pass_order",
-        "Measure one explicit pipeline, or let a tuner permute the declared stages and pass lists. Fixed stages keep their relative pass order. Use compiler_capabilities for available scopes and passes.",
+        "Default to automatic tuning. Include all relevant passes and stages for the hypothesis. Explore the widest dependency-compatible set of orders across and within stages, with at least 15 configurations. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available. Reserve manual mode for an exact sequence strongly supported by evidence.",
         Type.Object(
             {
               ...common,
@@ -146,15 +206,10 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
             }, signal);
           }
           backend.pipeline(req.stages);
-          const space = orderSpace(req.stages, req.reorderStages);
-          return s.experiment("tune_pass_order", p, (parent, sample, dir) => {
-            const seen = new Map<string, number|undefined>();
-            return tune(req.tuner, space.axes, req.budget, dir, async point => {
-              const pipeline = backend.pipeline(space.order(point));
-              if (!seen.has(pipeline)) seen.set(pipeline, await sample({...parent, pipeline}));
-              return seen.get(pipeline);
-            }, signal);
-          }, signal);
+          const space = pipelineSearch(backend, req.stages, req.reorderStages, req.budget);
+          return s.experiment("tune_pass_order", p, (parent, sample, dir) =>
+              tune(req.tuner, space.axes, req.budget, dir,
+                   point => sample({...parent, pipeline: space.key(point)}), signal, space), signal);
         }),
   ];
 }

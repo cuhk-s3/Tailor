@@ -8,7 +8,7 @@ CompilerAgent builds a customized compiler for a particular project and workload
 | Heuristic | How the compiler chooses among legal alternatives, within specified implementation files | `change_heuristic` |
 | Optimization | The implementation of a middle-end transformation or back-end optimization | `change_optimization` |
 
-Both tuning tools accept a hand-picked candidate or a bounded search delegated to a tuner. Changing a decision rule in source carries a greater correctness burden than selecting a configuration. Changing a transformation can also change its legality conditions or emitted code. Every candidate must pass the project's frozen checks before its performance or code size can qualify it for delivery. The delivered result records the highest level used in its ancestry.
+For both tuning tools, the agent defaults to a tuner-guided search of relevant parameter values or pass orders. The agent specifies an exact candidate only when measurements or compiler analysis strongly support it. Changing a decision rule in source carries a greater correctness burden than selecting a configuration. Changing a transformation can also change its legality conditions or emitted code. Every candidate must pass the project's frozen checks before its performance or code size can qualify it for delivery. The delivered result records the highest level used in its ancestry.
 
 Shared analysis connects optimization decisions to the machine code produced for the same function. A later trial can cite a report, identify an upstream feature and test a predicted change against a fresh control. Supply existing remarks, assembly or workload notes with `--shared-context`. [Cross-stage analysis](docs/implementations/analysis.md)
 
@@ -31,7 +31,7 @@ npm start -- -C /path/to/project --objective performance --shared-context benchm
 
 Linux sessions reuse the baseline LLVM objects for incremental patch builds. Use `-n 20` to complete 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
 
-Manual trials and grid search run in TypeScript. For adaptive search, install Optuna 4 and put its `optuna` executable on PATH. Source changes require Git, CMake and a checkout containing the installed compiler's commit. Supply it with `--compiler-source` or initialize third_party/llvm-project.
+Manual trials and grid search run in TypeScript. For adaptive search, install the Optuna Python package for `python3`. Automatic rounds require at least 15 search points and a budget of 15 to 64.
 
 The output directory contains result.json and a standalone runner. Rebuild against the recorded project and toolchain with `node run.ts --work-dir /path/to/new-build`. Run `npm run check` for type checking, `npm run test:unit` for component tests and `npm test` for the full suite.
 

@@ -1,17 +1,15 @@
 # Compiler customization
 
-The agent selects the scope of a change independently of how it searches for a candidate. A backend supplies the compiler's parameter domains, pass vocabulary, editable source scopes, build procedure and measurement implementation. Use `compiler_capabilities` to inspect its catalog. LLVM supplies the native C/C++ implementation.
+The agent plans early experiments across applicable mechanisms, then uses whole-project gains and local code evidence to decide which directions to refine. A backend supplies the compiler's parameter domains, pass vocabulary, editable source scopes, build procedure and measurement implementation. Use `compiler_capabilities` to inspect its catalog. LLVM supplies the native C/C++ implementation.
 
 ## Tuning
 
-A manual request measures exactly the declared parameter assignment or pass sequence. The agent can inspect the result and issue another manual request. For example, these are tool arguments for one parameter trial and one pass-order trial.
+Within a tuning experiment, the agent normally delegates search to a tuner. It selects interacting parameters and gives each a broad range or discrete choices supported by the workload and compiler. For pass ordering, the agent declares which stages and pass lists can be reordered. Every permutation preserves pass membership and pass-manager nesting.
+
+Each automatic round requires a space of at least 15 distinct search points and a budget of 15 to 64. It explores up to the smaller of the budget and space size. A search space can contain more configurations than the budget. For example, Optuna can sample combinations of two inlining thresholds specified as inclusive integer ranges with positive steps.
 
 ```json
-{"rationale":"Reduce expansion at cold calls","request":{"mode":"manual","settings":[{"name":"inline-cold-callsite-threshold","value":5}]}}
-```
-
-```json
-{"rationale":"Simplify promoted registers before global cleanup","request":{"mode":"manual","order":[{"scope":"function","passes":["sroa","instcombine"]},{"scope":"module","passes":["globaldce"]}]}}
+{"rationale":"Explore how general and cold call-site thresholds interact on this workload","request":{"mode":"automatic","tuner":"optuna","budget":32,"space":[{"name":"inline-threshold","min":0,"max":500,"step":10},{"name":"inline-cold-callsite-threshold","min":0,"max":100,"step":5}]}}
 ```
 
 For either parameter tuning mode, an optional `files` array applies each assignment to the listed project sources. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
@@ -22,17 +20,21 @@ For either parameter tuning mode, an optional `files` array applies each assignm
 
 File settings follow the measured parent into child trials and the delivered compiler. For each selected native object job, Clang receives framework defaults, recipe arguments, global tuning arguments and file tuning arguments in that order. A file assignment replaces the global assignment for the same parameter name. Use options that preserve the native compile job. Linking uses the build-wide settings.
 
+Pass-order search counts distinct serialized pipelines. Repeated passes and equivalent stage orders count once. A space below the minimum is rejected before the trial starts. A grid can cover every ordering of a small group of passes in one round.
+
 ```json
-{"rationale":"Measure the interaction of two cleanup passes","request":{"mode":"automatic","tuner":"grid","budget":2,"reorderStages":false,"stages":[{"scope":"function","passes":["instcombine","simplifycfg"],"reorder":true}]}}
+{"rationale":"Compare all orders of scalar promotion and cleanup","request":{"mode":"automatic","tuner":"grid","budget":24,"reorderStages":false,"stages":[{"scope":"function","passes":["sroa","instcombine","simplifycfg","early-cse"],"reorder":true}]}}
 ```
 
-Grid search enumerates points in declaration order, with the first dimension varying fastest. Optuna uses its ask/tell interface with TPE and a local study under the trial attempt. It receives the measured candidate/control ratio or a pruned outcome. Duplicate suggestions reuse the measured outcome. The tuner has no authority to approve a candidate.
+Use manual mode only when measurements or compiler analysis strongly support one exact parameter assignment or pass sequence. Cite that evidence in the request rationale.
+
+Grid search enumerates points in declaration order, with the first dimension varying fastest. Optuna uses its ask/tell interface with TPE and a local study under the trial attempt. It receives the measured candidate/control ratio or a pruned outcome. If TPE suggests a point already evaluated, the study discards the duplicate and enqueues an untried point. Rejected configurations can produce pruned trials. The tuner has no authority to approve a candidate.
 
 The LLVM backend reads the source-built Clang driver's hidden help, cc1 help and LLVM's hidden option help. Search `compiler_capabilities` by `scope` (driver, frontend or llvm) and `query`; use the returned name in manual settings or automatic dimensions. Driver and frontend keys include their full help spelling, such as `driver:-fvectorize` and `frontend:-D <macro>=<value>`. LLVM options use names such as `unroll-threshold`. The framework forwards frontend arguments through -Xclang and LLVM arguments through -mllvm.
 
 For driver and frontend switches, true emits the named switch and false omits it. To explicitly disable a default use the compiler's negative spelling. For value-taking options supply one value per operand, using an array for multiple operands. Exact argument vectors in `driver:argv`, `frontend:argv` or `llvm:argv` support repeated options and spellings absent from help. For example, an automatic dimension `{"name":"driver:argv","values":[[],["-O2"],["-O3","-funroll-loops"]]}` compares three argument vectors. The selected compiler, target and frozen project checks determine which configurations build and pass.
 
-Pass-order tuning uses a separate catalog of production passes. The driver emits frontend bitcode, runs the selected pipeline with verification after each pass, then emits native objects using Clang's target options. Pass ordering covers ordinary native object jobs. A legal pass can still expose a compiler bug, and IR verification checks structure rather than program equivalence.
+Pass-order tuning uses a separate catalog of production passes. The backend probes default pipeline aliases with the selected opt. When supported, `instcombine<no-verify-fixpoint>` permits a bounded InstCombine run to finish before convergence; IR verification still runs after each pass. The driver emits frontend bitcode, runs the selected pipeline with verification after each pass, then emits native objects using Clang's target options. Pass ordering covers ordinary native object jobs. A legal pass can still expose a compiler bug, and IR verification checks structure rather than program equivalence.
 
 ## Heuristic changes
 

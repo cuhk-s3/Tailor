@@ -35,8 +35,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         request: {
           mode: "automatic",
           tuner: "grid",
-          budget: 2,
-          space: [{name: "inline-threshold", values: [25, 75]}]
+          budget: 15,
+          space: [{name: "inline-threshold", min: 5, max: 75, step: 5}]
         }
       }
     ],

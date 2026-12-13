@@ -5,7 +5,7 @@ import {text, tool} from "./definition.ts";
 export function capabilitiesTool(backend: CustomizationBackend) {
   return tool(
       "compiler_capabilities",
-      "Search compiler parameters by name or help text. Results are paged and include the scope and original spelling. Use the returned name in tune_parameters.",
+      "Discover parameter domains, pass pipelines, editable heuristic files and optimization regions for this compiler. Search parameters by name or help text.",
       Type.Object({
         query: Type.Optional(Type.String()),
         scope: Type.Optional(text),
