@@ -29,7 +29,7 @@ npm start -- -C /path/to/project --objective code-size
 npm start -- -C /path/to/project --objective performance --shared-context benchmark.md -n 8 --no-tui
 ```
 
-Linux sessions reuse the baseline LLVM objects for incremental patch builds. Use `-n 20` to complete 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
+Linux sessions reuse the baseline LLVM objects for incremental patch builds. Use `--max-usd 5` to keep exploring until measured model spending reaches $5, then automatically validate and deliver. Adding `-n` also stops exploration when the round limit is reached. The last response can take spending above the limit. Without a dollar budget, `-n 20` requires 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
 
 Manual trials and grid search run in TypeScript. For adaptive search, install the Optuna Python package for `python3`. Grid covers the full declared space. The agent chooses the Optuna trial budget. TPE uses the first 10 trials for startup sampling.
 

@@ -43,6 +43,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
     ["finish", {}],
   ];
   let turn = 0;
+  let reportUsage = true;
   const advertised = new Set<string>();
   const server = createServer(async (req, res) => {
     let body = "";
@@ -57,6 +58,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         object: "chat.completion.chunk",
         created: 0,
         model: "test",
+        usage: finish && reportUsage ? {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110} :
+                                       undefined,
         choices: [{index: 0, delta, finish_reason: finish}]
       };
       res.write("data: " + JSON.stringify(data) + "\n\n");
@@ -93,21 +96,27 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         baseUrl: url,
         api: "openai-completions",
         apiKey: "test",
-        models: [{id: "test", contextWindow: 32768, maxTokens: 4096}],
+        models: [{
+          id: "test",
+          contextWindow: 32768,
+          maxTokens: 4096,
+          cost: {input: 10, output: 100, cacheRead: 1, cacheWrite: 10}
+        }],
       }
     }
   }));
-  await promisify(execFile)(
+  const run = (work: string, out: string, ...limits: string[]) => promisify(execFile)(
       process.execPath,
       [
         "agent/main.ts", "--compiler-source", fixture.source, "-C", project, "--objective",
-        "performance", "-n", "1", "--output", output, "--work-dir", join(dir, "work"), "--no-tui", "-m",
+        "performance", ...limits, "--output", out, "--work-dir", join(dir, work), "--no-tui", "-m",
         "localtest/test"
       ],
       {
         env: {...process.env, PI_CODING_AGENT_DIR: pi, COMPILER_AGENT_LLVM_CACHE: fixture.cache},
         timeout: 180000
       });
+  await run("work", output, "-n", "1");
   assert.ok(advertised.has("tune_pass_order"));
   const traces = await readdir(join(dir, "work/trajectory"));
   const trace = await readFile(
@@ -133,4 +142,34 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.equal(best.candidate, meanTime(samples.candidate));
   assert.equal(best.ratio, best.candidate / best.baseline);
   assert.equal(JSON.parse(await readFile(join(output, "result.json"), "utf8")).objective, "performance");
+
+  const baseline = calls[0];
+  for (const [name, limit, usage, expectedTurns] of [
+           ["dollars", "0.003", true, 2], ["early", "0.008", true, 4], ["unpriced", "1", false, 1]] as
+       const) {
+    await t.test(name, async () => {
+      turn = 0;
+      reportUsage = usage;
+      calls.splice(0, calls.length, baseline, name === "early" ? ["finish", {}] : null);
+      if (name === "early")
+        calls.push([
+          "tune_parameters", {
+            rationale: "Measure the next candidate after a premature finish",
+            request: {mode: "manual", settings: [{name: "inline-threshold", value: 5}]}
+          }
+        ]);
+      const out = join(dir, name + "-out");
+      const limits = name === "unpriced" ? ["-n", "8"] : [];
+      await run(name, out, "--max-usd", limit, ...limits);
+      assert.equal(turn, expectedTurns);
+      const result = JSON.parse(await readFile(join(out, "result.json"), "utf8"));
+      const budget = JSON.parse(await readFile(join(dir, name, "budget.json"), "utf8"));
+      assert.deepEqual(result.budget, budget);
+      assert.equal(result.experiments, name === "early" ? 1 : 0);
+      assert.equal(result.validation, "passed");
+      assert.equal(budget.unpricedCalls, usage ? 0 : 1);
+      assert.equal(budget.spentUsd, usage ? expectedTurns * 0.002 : 0);
+      assert.equal(budget.stopReason, usage ? "USD limit reached" : "model cost unavailable");
+    });
+  }
 });

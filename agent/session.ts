@@ -1,3 +1,4 @@
+import {ModelBudget} from "./budget.ts";
 import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
 import {copyFile, cp, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
 import {basename, dirname, join, resolve} from "node:path";
@@ -9,7 +10,8 @@ export interface Options {
   work: string;
   output: string;
   objective: Objective;
-  limit: number;
+  limit?: number;
+  maxUsd?: number;
   context: string[];
 }
 export interface Experiment {
@@ -42,6 +44,7 @@ async function save(path: string, value: unknown) {
 }
 export class Session {
   readonly options: Options;
+  readonly budget?: ModelBudget;
   readonly analysis: SharedAnalysis;
   readonly backend: CustomizationBackend;
   get compiler(): Toolchain {
@@ -57,6 +60,7 @@ export class Session {
   finished = false;
   private constructor(options: Options, backend: CustomizationBackend) {
     this.options = options;
+    if (options.maxUsd !== undefined) this.budget = new ModelBudget(options.maxUsd);
     this.backend = backend;
     this.analysis = new SharedAnalysis(options.work, options.project, backend.analysis, {
       backend: backend.name,
@@ -69,7 +73,8 @@ export class Session {
           output = await canonical(resolve(input.output));
     if (!(await stat(project)).isDirectory() || contained(work, output) || contained(output, work))
       throw new Error("Invalid project or overlapping session paths");
-    if (!Number.isSafeInteger(input.limit) || input.limit < 1)
+    if (input.limit === undefined ? input.maxUsd === undefined :
+                                    !Number.isSafeInteger(input.limit) || input.limit < 1)
       throw new Error("Expected a positive experiment limit");
     if (await stat(output).then(() => true, e => e.code === "ENOENT" ? false : Promise.reject(e)))
       throw new Error("Output already exists");
@@ -91,8 +96,8 @@ export class Session {
       `- Objective: ${this.options.objective}`,
       `- Compiler: ${this.compiler.revision ?? this.compiler.version}`,
       `- Baseline: ${this.control?.result.baseline ?? "pending"}`,
-      `- Best measured trial: ${this.best ?? "baseline"}`, `- Remaining rounds: ${this.remaining}`, "",
-      "## Experiments", ""
+      `- Best measured trial: ${this.best ?? "baseline"}`,
+      `- Remaining rounds: ${this.remaining ?? "unlimited"}`, "", "## Experiments", ""
     ];
     for (const t of this.history) {
       const result = t.best ? `, best candidate/control ratio ${t.best.ratio}` : "";
@@ -117,7 +122,12 @@ export class Session {
     });
   }
   get remaining() {
-    return this.options.limit - this.history.filter(t => t.counted).length;
+    return this.options.limit === undefined ?
+        null :
+        this.options.limit - this.history.filter(t => t.counted).length;
+  }
+  get explorationComplete() {
+    return this.remaining === 0 || !!this.budget?.stopReason;
   }
   status() {
     return {
@@ -127,6 +137,7 @@ export class Session {
       baseline: this.control?.result,
       best: this.best,
       remaining: this.remaining,
+      budget: this.budget?.status(),
       finished: this.finished,
       trials: this.history
     };
@@ -173,7 +184,7 @@ export class Session {
     diff: string
   }, signal?: AbortSignal) {
     return this.exclusive(async () => {
-      if (!this.control || !this.setup || !this.remaining)
+      if (!this.control || !this.setup || this.explorationComplete)
         throw new Error("Measured baseline and available budget required");
       this.analysis.validate(p.evidence);
       await this.analysis.checkFeedback(p.feedback);
@@ -264,8 +275,12 @@ export class Session {
   async finish(signal?: AbortSignal) {
     return this.exclusive(async () => {
       if (!this.setup || !this.control) throw new Error("Establish a baseline first");
-      if (this.remaining > 0)
+      if (!this.explorationComplete) {
+        if (this.budget)
+          throw new Error(`USD ${
+              this.budget.status().remainingUsd} remains. Continue exploring a measured hypothesis.`);
         throw new Error(`Complete the remaining ${this.remaining} experiment(s) before calling finish`);
+      }
       const validate = (c: Candidate, control?: string) =>
           mkdtemp(join(this.options.work, "validation-"))
               .then(dir => this.backend.measure(this.setup!, c.plan, dir, control, signal));
@@ -285,7 +300,8 @@ export class Session {
         objective: this.options.objective,
         backend: this.backend.name,
         candidate: id ?? null,
-        experiments: this.options.limit - this.remaining,
+        experiments: this.history.filter(t => t.counted).length,
+        budget: this.budget?.status(),
         level: id ? this.candidates.get(id)!.plan.level : "baseline",
         baseline: result.baseline,
         measured: result.candidate,

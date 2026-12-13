@@ -5,7 +5,7 @@ import {argv, commands, text, tool} from "./definition.ts";
 export function sessionTools(s: Session) {
   return [
     tool(
-        "run_status", "Show measured candidates, remaining experiments and current best.",
+        "run_status", "Show measured candidates, remaining experiments, model budget and current best.",
         Type.Object({}), async () => s.status()),
     tool(
         "inspect",
@@ -29,7 +29,7 @@ export function sessionTools(s: Session) {
         (p, signal) => s.establish(p, signal)),
     tool(
         "finish",
-        "After all counted experiment rounds, rebuild and retest the selected configuration and publish the reproducible compiler bundle.",
+        "Rebuild and retest the selected configuration and publish the reproducible compiler bundle.",
         Type.Object({}), (_p, signal) => s.finish(signal), true),
   ];
 }

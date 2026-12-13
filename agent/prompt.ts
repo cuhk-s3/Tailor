@@ -23,10 +23,17 @@ Use change_heuristic to edit a decision rule among legal alternatives. Choose it
 
 Name a measured parent to extend a candidate. Source diffs are incremental against that parent's compiler tree. Inspect the compiler checkout and the parent's saved compiler.diff when composing edits. If a patch fails to apply, read the named file and retry the same hypothesis with corrected context before moving on. Patch preparation uses no experiment rounds. Treat a child's correctness burden as at least that of its parent.
 
-Inspect failed builds and correctness checks. Compare passing candidates with the measured control. Complete the requested number of experiment rounds, then call finish for independent confirmation. Report the selected intervention level, validation coverage and measured result.`;
+Inspect failed builds and correctness checks. Compare passing candidates with the measured control. Follow the task's stopping condition for independent validation. Report the selected intervention level, validation coverage and measured result.`;
 
-export function taskPrompt(project: string, objective: Objective, remaining: number) {
-  return `Optimize ${project} for ${
-      objective}. Explore complementary compiler mechanisms. Complete exactly ${
-      remaining} experiment rounds. Consult analysis_context for supplied evidence, measured builds and cross-stage feedback.`;
+export function taskPrompt(
+    project: string, objective: Objective, remaining: number|null, maxUsd?: number) {
+  const budget = maxUsd === undefined ?
+      `Complete exactly ${remaining} experiment rounds, then call finish.` :
+      `Continue exploring until model spending reaches USD ${maxUsd}.${
+          remaining === null ?
+              "" :
+              ` The session also stops after ${
+                  remaining} counted rounds.`} Use run_status to check spending. When gains diminish, investigate a different evidence-backed hypothesis. The session validates and delivers automatically at the limit.`;
+  return `Optimize ${project} for ${objective}. Explore complementary compiler mechanisms. ${
+      budget} Consult analysis_context for supplied evidence, measured builds and cross-stage feedback.`;
 }
