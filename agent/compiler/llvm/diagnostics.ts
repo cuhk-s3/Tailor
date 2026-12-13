@@ -1,8 +1,8 @@
-import {mkdtemp, readFile, realpath} from "node:fs/promises";
+import {mkdtemp, readFile} from "node:fs/promises";
 import {dirname, join, relative} from "node:path";
 import type {Session} from "../../session.ts";
 import {irStages} from "./driver.ts";
-import {isolated} from "./evaluate.ts";
+import {isolated} from "./sandbox.ts";
 import {evidenceFile} from "./remarks.ts";
 
 type View = "ir"|"inline-cost"|"instruction-cost"|"mir-after-greedy"|"assembly"|"symbols";
@@ -15,7 +15,14 @@ interface Analysis {
 export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
   const {directory, unit} = s.analysis.captured(p.report);
   const root = await mkdtemp(join(s.options.work, "detail-"));
-  const log = join(root, "report.txt"), bin = dirname(s.compiler.executable);
+  const log = join(root, "report.txt");
+  const work = dirname(directory);
+  // The driver records the compiler selected for this sample. A cc1 job can name a different
+  // executable when Clang runs through a launcher.
+  const {clang: recorded} = JSON.parse(await readFile(await evidenceFile(work, "driver.json"), "utf8"));
+  const clang = recorded === s.compiler.executable ?
+      s.compiler.executable :
+      await s.evidence(join(work, "llvm-build/bin/clang"));
   const captured = (name: string) => evidenceFile(directory, join(unit.id, name));
   const {job, cwd} = JSON.parse(await readFile(await captured("unit.json"), "utf8")) as {
     job: string[];
@@ -32,9 +39,7 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
     origin = "captured optimized bitcode";
   } else {
     const frontend = stages.frontend;
-    frontend[0] = (await realpath(job[0])) === s.compiler.executable ?
-        s.compiler.executable :
-        await s.evidence(join(dirname(directory), "llvm-build/bin/clang"));
+    frontend[0] = clang;
     for (const key
              of ["-dependency-file", "-MT", "-MQ", "-serialize-diagnostic-file", "-opt-record-file",
                  "-opt-record-format", "-opt-record-passes"])
@@ -44,7 +49,7 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
     file = raw;
     origin = p.view === "inline-cost" ? "frontend IR replay" : "optimized IR replay";
   }
-  const argv = analysisCommand(bin, file, p, stages.llvmOptions);
+  const argv = analysisCommand(dirname(clang), file, p, stages.llvmOptions);
   await isolated(argv, root, root, log, signal);
   const path = relative(s.options.work, log);
   return {report: p.report, origin, tool: argv[0], path, preview: await s.inspect("evidence", path)};

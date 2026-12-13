@@ -15,7 +15,7 @@ const help = `CompilerAgent: build a customized compiler for a project
   -C, --project DIR                project to compile (default: current directory)
       --objective code-size|performance
   -n, --max-experiments N          required experiment rounds (default: 5)
-      --compiler-source DIR        source checkout for heuristic and optimization changes
+      --compiler-source DIR        LLVM checkout for baseline and patch builds (default: third_party/llvm-project)
       --shared-context FILE        snapshot evidence into the session (repeatable)
       --work-dir DIR               new scratch directory
       --output DIR                 new compiler bundle directory

@@ -6,13 +6,15 @@ import {tmpdir} from "node:os";
 import {fileURLToPath} from "node:url";
 import {SharedAnalysis, deltas} from "../../agent/analysis.ts";
 import {llvmAnalysis} from "../../agent/compiler/llvm/remarks.ts";
-import {discover} from "../../agent/compiler/llvm/build.ts";
+import {compilerFixture} from "../llvm-fixture.ts";
 import {command} from "../../agent/compiler/llvm/process.ts";
 
 test("join actual pass decisions with final codegen, paired measurements and external evidence", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "analysis-feedback-")));
   t.after(() => rm(root, {recursive: true, force: true}));
-  const llvm = await discover();
+  const fixture = await compilerFixture();
+  t.after(() => rm(fixture.root, {recursive: true, force: true}));
+  const llvm = fixture.backend.compiler;
   const source = join(root, "loop.c");
   await writeFile(
       source,

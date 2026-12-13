@@ -4,6 +4,8 @@ export interface Toolchain {
   version: string;
   revision?: string;
   source?: string;
+  snapshot?: string;
+  environment?: Record<string, string>;
   sysroot?: string
 }
 export interface Plan {
@@ -21,6 +23,7 @@ export interface Recipe {
 }
 export type Objective = "code-size"|"performance";
 export interface Setup {
+  sessionWork?: string;
   project: string;
   compiler: Toolchain;
   objective: Objective;

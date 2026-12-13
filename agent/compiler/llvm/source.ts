@@ -8,15 +8,13 @@ import type {Toolchain} from "../customization.ts";
 export async function scopedDiff(
     compiler: Toolchain, parent: string, delta: string,
     allowed: (path: string, createdOrDeleted: boolean) => boolean, signal?: AbortSignal) {
-  if (!compiler.source || !compiler.revision)
-    throw new Error("A matching compiler source checkout is required");
+  const source = compiler.snapshot ?? compiler.source;
+  if (!source || !compiler.revision) throw new Error("A matching compiler source checkout is required");
   if (!delta.trim() || delta.length > 1_000_000)
     throw new Error("Expected a source diff of at most 1 MB");
   const objects =
       (await command(
-           [
-             "git", "-C", compiler.source, "rev-parse", "--path-format=absolute", "--git-path", "objects"
-           ],
+           ["git", "-C", source, "rev-parse", "--path-format=absolute", "--git-path", "objects"],
            {signal}))
           .out.trim();
   const dir = await mkdtemp(join(tmpdir(), "compiler-index-"));

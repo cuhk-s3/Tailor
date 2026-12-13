@@ -20,15 +20,16 @@ Component tests live in `tests/unit/`. Session and CLI integration tests live in
 
 ## Run with the LLVM backend
 
-LLVM is the supplied backend for native C/C++ projects. Install Node.js 22.19 or newer and Clang with matching LLVM utilities. Put Clang on PATH and keep opt, llc, llvm-size, llvm-nm and llvm-objdump beside it. Builds use sandbox-exec on macOS or bubblewrap on Linux. Configure a model through Pi.
+LLVM is the supplied backend for native C/C++ projects. Install Node.js 22.19 or newer, Git, CMake, Ninja, Python 3 and a C/C++ toolchain capable of building the selected LLVM revision. The baseline compiler and LLVM utilities are built from the committed HEAD of `third_party/llvm-project`. Use `--compiler-source DIR` to select another LLVM checkout. Builds use sandbox-exec on macOS or bubblewrap on Linux. Configure a model through Pi.
 
 ```sh
+git submodule update --init third_party/llvm-project
 npm ci
 npm start -- -C /path/to/project --objective code-size
 npm start -- -C /path/to/project --objective performance --shared-context benchmark.md -n 8 --no-tui
 ```
 
-Use `-n 20` to complete 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
+Linux sessions reuse the baseline LLVM objects for incremental patch builds. Use `-n 20` to complete 20 experiment rounds before delivery. A tuner can sample multiple configurations in one round.
 
 Manual trials and grid search run in TypeScript. For adaptive search, install Optuna 4 and put its `optuna` executable on PATH. Source changes require Git, CMake and a checkout containing the installed compiler's commit. Supply it with `--compiler-source` or initialize third_party/llvm-project.
 

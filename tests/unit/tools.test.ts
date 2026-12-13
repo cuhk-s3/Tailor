@@ -1,19 +1,25 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, {after} from "node:test";
+import {compilerFixture} from "../llvm-fixture.ts";
 import {mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {Session, type Plan, type Strategy} from "../../agent/session.ts";
-import {argumentsFor, discover} from "../../agent/compiler/llvm/build.ts";
+import {argumentsFor} from "../../agent/compiler/llvm/build.ts";
 import {command} from "../../agent/compiler/llvm/process.ts";
 import {analysisCommand} from "../../agent/compiler/llvm/diagnostics.ts";
 import {stage, textBytes} from "../../agent/compiler/llvm/evaluate.ts";
 import {irStages, jobs} from "../../agent/compiler/llvm/driver.ts";
 import {compilerTools} from "../../agent/tools/index.ts";
-import {openLLVM, llvmBackend} from "../../agent/compiler/llvm/backend.ts";
+import {llvmBackend} from "../../agent/compiler/llvm/backend.ts";
 import {tune} from "../../agent/tools/tuning/tuners.ts";
 import {effectiveLevel} from "../../agent/compiler/customization.ts";
+
+const fixture = await compilerFixture();
+after(() => rm(fixture.root, {recursive: true, force: true}));
+const backend = fixture.backend;
+const base = backend.baseline("code-size");
 
 test("build substitutions preserve argv boundaries and measure text sections", () => {
   assert.deepEqual(
@@ -27,7 +33,7 @@ test(
     async t => {
       const root = await realpath(await mkdtemp(join(tmpdir(), "compiler-driver-")));
       t.after(() => rm(root, {recursive: true, force: true}));
-      const llvm = await discover(), src = join(root, "a b.cc"), obj = join(root, "a b.o");
+      const llvm = fixture.backend.compiler, src = join(root, "a b.cc"), obj = join(root, "a b.o");
       await writeFile(src, "int twice(int x){return x+x;}\n");
       const argv = [
         llvm.executable, "--driver-mode=g++", "-O2", "-mllvm", "-inline-threshold=20", "-c", src, "-o",
@@ -61,7 +67,7 @@ test(
 test("LLVM diagnostics report target instruction costs, inline decisions and machine IR", async t => {
   const root = await mkdtemp(join(tmpdir(), "compiler-diagnostics-"));
   t.after(() => rm(root, {recursive: true, force: true}));
-  const {executable: clang} = await discover();
+  const {executable: clang} = fixture.backend.compiler;
   const file = join(root, "calls.bc");
   await command(
       [clang, "-x", "c", "-", "-O2", "-Xclang", "-disable-llvm-passes", "-emit-llvm", "-c", "-o", file],
@@ -74,8 +80,6 @@ test("LLVM diagnostics report target instruction costs, inline decisions and mac
   }
 });
 
-const backend = await openLLVM();
-const base = backend.baseline("code-size");
 test(
     "a delivered build forwards discovered driver, frontend and LLVM options with exact argument boundaries",
     async t => {

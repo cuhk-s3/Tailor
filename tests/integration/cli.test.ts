@@ -1,4 +1,5 @@
 import test from "node:test";
+import {compilerFixture} from "../llvm-fixture.ts";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import type {AddressInfo} from "node:net";
@@ -12,6 +13,8 @@ import {promisify} from "node:util";
 // Only the model responses are scripted. Build, correctness and timings are real.
 test("unattended CLI exposes internal tools and publishes a measured performance bundle", async t => {
   const dir = await mkdtemp(join(tmpdir(), "compiler-cli-"));
+  const fixture = await compilerFixture();
+  t.after(() => rm(fixture.root, {recursive: true, force: true}));
   const pi = join(dir, "pi"), project = join(dir, "project"), output = join(dir, "out");
   await mkdir(pi);
   await mkdir(project);
@@ -97,10 +100,14 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   await promisify(execFile)(
       process.execPath,
       [
-        "agent/main.ts", "-C", project, "--objective", "performance", "-n", "1", "--output", output,
-        "--work-dir", join(dir, "work"), "--no-tui", "-m", "localtest/test"
+        "agent/main.ts", "--compiler-source", fixture.source, "-C", project, "--objective",
+        "performance", "-n", "1", "--output", output, "--work-dir", join(dir, "work"), "--no-tui", "-m",
+        "localtest/test"
       ],
-      {env: {...process.env, PI_CODING_AGENT_DIR: pi}, timeout: 90000});
+      {
+        env: {...process.env, PI_CODING_AGENT_DIR: pi, COMPILER_AGENT_LLVM_CACHE: fixture.cache},
+        timeout: 180000
+      });
   assert.ok(advertised.has("tune_pass_order"));
   assert.ok(!advertised.has("bash"));
   const history = JSON.parse(await readFile(join(output, "candidates.json"), "utf8"));

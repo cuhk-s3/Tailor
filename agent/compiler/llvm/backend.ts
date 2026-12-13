@@ -1,6 +1,5 @@
 import {llvmAnalysis} from "./remarks.ts";
-import {realpath, stat} from "node:fs/promises";
-import {dirname, join} from "node:path";
+import {dirname, join, resolve} from "node:path";
 import {command} from "./process.ts";
 import {fileURLToPath} from "node:url";
 import {measure} from "./evaluate.ts";
@@ -48,11 +47,11 @@ const regions: Record < Region, string[] >= {
     "llvm/lib/CodeGen/", "llvm/lib/Target/", "llvm/include/llvm/CodeGen/", "llvm/include/llvm/Target/"
   ],
 };
-export async function openLLVM(source?: string) {
-  const checkout = fileURLToPath(new URL("../../../third_party/llvm-project", import.meta.url));
-  const local = source ??
-      (await stat(checkout + "/llvm/CMakeLists.txt").catch(() => undefined) ? checkout : undefined);
-  const compiler = await discover(local && await realpath(local));
+export async function openLLVM(
+    source = fileURLToPath(new URL("../../../third_party/llvm-project", import.meta.url)),
+    cache = process.env.COMPILER_AGENT_LLVM_CACHE ??
+        fileURLToPath(new URL("../../../.deps/llvm", import.meta.url))) {
+  const compiler = await discover(source, resolve(cache));
   const [driver, frontend, help, registry] = await Promise.all([
     command([compiler.executable, "--help-hidden"], {captureLimit: Infinity}),
     command([compiler.executable, "-cc1", "--help"], {captureLimit: Infinity}),

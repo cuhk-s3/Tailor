@@ -118,6 +118,7 @@ export class Session {
                                                      !recipe.artifact?.startsWith("{build}/"))
         throw new Error("Objective requires a benchmark command or a built artifact");
       const setup = {
+        sessionWork: this.options.work,
         project: this.options.project,
         objective: this.options.objective,
         compiler: this.compiler,
@@ -274,9 +275,11 @@ export class Session {
     return file;
   }
   async inspect(area: string, path: string, offset = 0) {
-    const base =
-        ({project: this.options.project, evidence: this.options.work, compiler: this.compiler.source} as
-         Record<string, string|undefined>)[area];
+    const base = ({
+      project: this.options.project,
+      evidence: this.options.work,
+      compiler: this.compiler.snapshot ?? this.compiler.source
+    } as Record<string, string|undefined>)[area];
     if (!base) throw new Error("Unknown or unavailable area");
     const target = await realpath(resolve(base, path));
     if (!contained(base, target)) throw new Error("Path escapes area");

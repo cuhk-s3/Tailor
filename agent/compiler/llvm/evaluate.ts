@@ -2,40 +2,13 @@ import {type Plan, type Setup, type Measurement, Rejected} from "../customizatio
 import {contained} from "../../paths.ts";
 import {copyFile, mkdir, readFile, realpath, writeFile} from "node:fs/promises";
 import {dirname, join, resolve} from "node:path";
+import {isolated} from "./sandbox.ts";
+import {incrementalCompiler} from "./incremental.ts";
 import {fileURLToPath} from "node:url";
 import {argumentsFor} from "./build.ts";
-import {command, CommandError} from "./process.ts";
+import {CommandError} from "./process.ts";
 
 const lib = dirname(fileURLToPath(import.meta.url));
-export async function isolated(
-    argv: string[], root: string, cwd: string, log: string, signal?: AbortSignal, timeout = 300_000) {
-  const tmp = join(root, ".tmp");
-  await mkdir(tmp, {recursive: true});
-  const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH,
-    HOME: tmp,
-    TMPDIR: tmp,
-    TMP: tmp,
-    LANG: "C",
-    LC_ALL: "C",
-    CLANG_MODULE_CACHE_PATH: join(tmp, "modules"),
-    xcrun_nocache: "1"
-  };
-  if (process.env.DEVELOPER_DIR) env.DEVELOPER_DIR = process.env.DEVELOPER_DIR;
-  if (process.platform === "darwin") {
-    const profile =
-        "(version 1)(allow default)(deny network*)(deny file-write*)(deny signal)(allow signal (target children))(allow signal (target self))(allow file-write* (subpath " +
-        JSON.stringify(root) + ") (literal \"/dev/null\") (literal \"/dev/zero\"))";
-    argv = ["/usr/bin/sandbox-exec", "-p", profile, ...argv];
-  } else if (process.platform === "linux") {
-    argv = [
-      "bwrap", "--die-with-parent", "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc",
-      "/proc", "--bind", root, root, "--", ...argv
-    ];
-  } else
-    throw new Error("Build isolation requires macOS or Linux with bubblewrap");
-  return command(argv, {cwd, env, log, signal, timeout, group: true});
-}
 export function textBytes(report: string) {
   let total = 0;
   for (const line of report.split("\n")) {
@@ -61,7 +34,8 @@ export async function stage(setup: Setup, plan: Plan, dir: string) {
           null, 2));
   await writeFile(join(dir, "compiler.diff"), patch);
   for (const [src, dst] of [
-           ["build.ts", "run.ts"], ["driver.ts", "driver.ts"], ["process.ts", "process.ts"]])
+           ["build.ts", "run.ts"], ["driver.ts", "driver.ts"], ["process.ts", "process.ts"],
+           ["incremental.ts", "incremental.ts"], ["sandbox.ts", "sandbox.ts"]])
     await copyFile(join(lib, src), join(dir, dst));
 }
 
@@ -88,9 +62,19 @@ export async function measure(
     const root = join(directory, name);
     await mkdir(root);
     values.set(name, []);
-    await run(
-        name, [process.execPath, join(source, "run.ts"), "--work-dir", join(root, "compile")], "build",
-        10_800_000);
+    const build = [process.execPath, join(source, "run.ts"), "--work-dir", join(root, "compile")];
+    if (name === "candidate" && plan.patch && setup.sessionWork) {
+      try {
+        const clang = await incrementalCompiler(
+            setup.compiler, join(bundle, "compiler.diff"), join(setup.sessionWork, "llvm-incremental"),
+            join(directory, "llvm-build.log"), signal);
+        if (clang) build.push("--prepared-compiler", clang);
+      } catch (error) {
+        if (error instanceof CommandError) throw new Rejected(error.message);
+        throw error;
+      }
+    }
+    await run(name, build, "build", 10_800_000);
     for (const [i, argv] of setup.recipe.tests.entries())
       await run(name, argumentsFor(argv, vars(name)), "test-" + i);
     if (setup.objective === "code-size") {
