@@ -1,10 +1,10 @@
 # Find a project-specific compiler configuration
 
-Compiler defaults serve many workloads and targets, but they may not give the best performance for a particular project. Parameters also interact, so choosing their values independently can miss useful combinations. Autotune explores these combinations, while the agent decides which parameters to include and interprets the results.
+Compiler defaults serve many workloads and targets, but they may not give the best code size or runtime for a particular project. Parameters also interact, so choosing their values independently can miss useful combinations. Autotune explores these combinations, while the agent decides which parameters to include and interprets the results.
 
 ## Objective and scope
 
-Find a validated configuration for the project's selected performance objective. Search compiler flags, pass-specific parameters, pass enablement and supported pipeline choices, including pass ordering and repetition. Do not restrict tuning to numeric thresholds. Parameter tuning is coarse-grained: a shared setting may help some code patterns and harm others. When enabled, [cost-model changes](cost-model.md) can address distinctions that exposed parameters cannot express. API details belong in the [operation contract](../../docs/implementations/autotune.md).
+Find a validated configuration for the project's selected objective. Search compiler flags, pass-specific parameters, pass enablement and supported pipeline choices, including pass ordering and repetition. Do not restrict tuning to numeric thresholds. Parameter tuning is coarse-grained: a shared setting may help some code patterns and harm others. When enabled, [cost-model changes](cost-model.md) can address distinctions that exposed parameters cannot express. API details belong in the [operation contract](../../docs/implementations/autotune.md).
 
 ## Investigate compiler parameters
 
@@ -20,7 +20,7 @@ Explore before fixing a value unless project-specific evidence gives high confid
 
 Choose enough internal trials for the space and observed sampling behavior, including exploration beyond sampler initialization. One autotune search counts as one session experiment; its internal trials are independent of the session limit. Do not turn the remaining experiment budget into the trial count.
 
-Evaluate complete configurations against the fixed baseline and confirm that the intended settings and pass pipeline affect the measured build. A standalone pass experiment is meaningful only when its output reaches the final artifact; preserve the selected pipeline in the delivered compilation setup. Repair environment or integration failures within the same experiment before continuing; they are not evidence against the sampled parameters.
+Review each flag for changes to language semantics, ABI and required target features. Record the controls and differential inputs used to check the resulting binary. Evaluate complete configurations against the fixed baseline and confirm that the intended settings and pass pipeline affect the measured build. A standalone pass experiment is meaningful only when its output reaches the final artifact; preserve the selected pipeline in the delivered compilation setup. Repair environment or integration failures within the same experiment before continuing; they are not evidence against the sampled parameters.
 
 Inspect the results before searching again. If gains are weak, check inactive or missing parameters, range boundaries, repeated samples and harmful interactions using optimization diagnostics and assembly. Then adjust specific values, revise ranges or change the parameter set. Increase trials when evidence indicates insufficient sampling; changing seeds or adding random trials alone is not an analysis.
 

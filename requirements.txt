@@ -3,3 +3,4 @@ optuna==5.0.0
 SQLAlchemy==1.4.54
 numpy==1.26.4
 matplotlib==3.11.2
+jsonschema==4.23.0

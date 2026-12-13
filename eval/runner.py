@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+from threading import Thread
+from time import perf_counter
 
 from .config import Command, Config, Variant
 
@@ -18,6 +20,7 @@ class Run:
     stderr: Path
     timed_out: bool
     error: str | None
+    seconds: float | None = None
 
     @property
     def ok(self):
@@ -52,17 +55,28 @@ class Runner:
         overrides = {key: self._expand(value, variant) for key, value in
                      (self.config.env | variant.env | command.env).items()}
         stdin = self.resolve_path(command.stdin, variant) if command.stdin else None
+        seconds = None
         process, error, timed_out = None, None, False
         try:
             with ExitStack() as stack:
                 output_stream = stack.enter_context(stdout.open("wb"))
                 error_stream = stack.enter_context(stderr.open("wb"))
                 input_stream = stack.enter_context(stdin.open("rb")) if stdin else subprocess.DEVNULL
+                started = perf_counter()
                 process = subprocess.Popen(argv, cwd=cwd, env=os.environ | overrides,
                                            stdin=input_stream, stdout=output_stream, stderr=error_stream,
                                            start_new_session=True)
                 try:
-                    process.wait(timeout=command.timeout)
+                    if phase == "benchmark":
+                        # A timed Popen.wait polls with backoff on POSIX, distorting short runs.
+                        waiter = Thread(target=process.wait)
+                        waiter.start()
+                        waiter.join(command.timeout)
+                        if waiter.is_alive():
+                            raise subprocess.TimeoutExpired(argv, command.timeout)
+                        seconds = perf_counter() - started
+                    else:
+                        process.wait(timeout=command.timeout)
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     error = f"command exceeded {command.timeout} seconds"
@@ -79,7 +93,7 @@ class Runner:
                 except ProcessLookupError:
                     pass
                 process.wait()
-            result = Run(process.returncode if process else None, stdout, stderr, timed_out, error)
+            result = Run(process.returncode if process else None, stdout, stderr, timed_out, error, seconds)
             record = {"sequence": self.sequence, "variant": variant.name, "phase": phase,
                       "label": label, "argv": argv, "cwd": str(cwd), "env": overrides,
                       "stdin": str(stdin) if stdin else None, **asdict(result)}

@@ -39,13 +39,21 @@ class Artifact:
 
 
 @dataclass(frozen=True)
+class Benchmark:
+    name: str
+    command: Command
+    warmups: int
+    repetitions: int
+
+
+@dataclass(frozen=True)
 class Config:
     project: Path
     dataset: Path | None
     baseline: str
     variants: tuple[Variant, ...]
     tests: tuple[Test, ...]
-    workloads: tuple[Artifact, ...]
+    workloads: tuple[Artifact | Benchmark, ...]
     env: dict[str, str]
 
 
@@ -137,10 +145,21 @@ def _test(data, timeout):
     return Test(name, command)
 
 
-def _artifact(data, timeout):
+def _workload(data, timeout):
+    if isinstance(data, dict) and data.get("metric") == "runtime":
+        _object(data, _COMMAND_KEYS | {"name", "metric", "warmups", "repetitions"}, "runtime workload")
+        command = _command({key: value for key, value in data.items() if key in _COMMAND_KEYS}, timeout)
+        warmups = data.get("warmups", 1)
+        repetitions = data.get("repetitions", 5)
+        if type(warmups) is not int or warmups < 0:
+            raise ValueError("warmups must be a nonnegative integer")
+        if type(repetitions) is not int or repetitions < 1:
+            raise ValueError("repetitions must be a positive integer")
+        return Benchmark(_name(data.get("name"), "workload name"), command, warmups, repetitions)
+
     _object(data, {"name", "metric", "artifact", "size_tool", "timeout"}, "artifact workload")
     if data.get("metric", "text_size") != "text_size":
-        raise ValueError("only the text_size metric is supported")
+        raise ValueError("metric must be text_size or runtime")
     return Artifact(_name(data.get("name"), "workload name"),
                     _text(data.get("artifact"), "artifact path"),
                     _text(data.get("size_tool", "llvm-size"), "size tool"),
@@ -163,7 +182,7 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("baseline must name a configured variant")
     tests = _unique([_test(item, timeout)
                      for item in _items(data.get("tests", []), "tests")], "tests")
-    workloads = _unique([_artifact(item, timeout)
+    workloads = _unique([_workload(item, timeout)
                          for item in _items(data.get("workloads", []), "workloads")], "workloads")
     if not tests and not workloads:
         raise ValueError("configure at least one correctness test or workload")

@@ -1,10 +1,11 @@
-"""Build and test configured variants before measuring artifact sizes."""
+"""Build and test configured variants before measuring the configured workloads."""
 
 from dataclasses import asdict
 import json
 from pathlib import Path
+from statistics import median
 
-from .config import Config
+from .config import Benchmark, Config
 from .size import measure_size
 from .runner import EvaluationFailure, Runner, require_success
 
@@ -33,6 +34,31 @@ def _prepare(config, runner, results):
         entry["status"] = "ready"
 
 
+def _measure_runtime(workload, config, runner, results):
+    timings = {variant.name: {"samples": []} for variant in config.variants}
+    entry = {"metric": "runtime", "unit": "seconds", "timings": timings, "comparisons": {}}
+    results[workload.name] = entry
+    for index in range(workload.warmups + workload.repetitions):
+        # Rotate the starting variant to distribute order effects across samples.
+        offset = index % len(config.variants)
+        for variant in config.variants[offset:] + config.variants[:offset]:
+            run = runner.run(workload.command, variant, phase="benchmark", label=workload.name)
+            require_success(run, f"{variant.name}/{workload.name}")
+            if index >= workload.warmups:
+                timings[variant.name]["samples"].append(run.seconds)
+    for timing in timings.values():
+        timing["seconds"] = median(timing["samples"])
+    baseline = timings[config.baseline]["seconds"]
+    for name, timing in timings.items():
+        if name != config.baseline:
+            seconds = timing["seconds"]
+            entry["comparisons"][name] = {
+                "candidate_over_baseline": seconds / baseline,
+                "saved_seconds": baseline - seconds,
+                "reduction_percent": 100 * (baseline - seconds) / baseline,
+            }
+
+
 def evaluate(config: Config, output: str | Path) -> dict:
     """Return results, including failures; reject an existing output directory."""
     output = Path(output).resolve()
@@ -44,7 +70,8 @@ def evaluate(config: Config, output: str | Path) -> dict:
         runner = Runner(config, output)
         _prepare(config, runner, result["variants"])
         for workload in config.workloads:
-            measure_size(workload, config, runner, result["workloads"])
+            measure = _measure_runtime if isinstance(workload, Benchmark) else measure_size
+            measure(workload, config, runner, result["workloads"])
         result["status"] = "completed"
     except EvaluationFailure as error:
         result.update(status="failed", error=str(error))

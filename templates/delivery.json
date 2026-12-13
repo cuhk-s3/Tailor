@@ -98,62 +98,128 @@
               "$ref": "#/$defs/parameters"
             },
             "best_result": {
-              "type": "object",
-              "properties": {
-                "candidate_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "candidate_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metric": {
+                      "type": "string",
+                      "enum": [
+                        "text_size"
+                      ]
+                    },
+                    "baseline_bytes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "candidate_bytes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "saved_bytes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "reduction_percent": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "correctness": {
+                      "$ref": "#/$defs/checks"
+                    },
+                    "validation": {
+                      "$ref": "#/$defs/checks"
+                    }
+                  },
+                  "required": [
+                    "candidate_id",
+                    "metric",
+                    "baseline_bytes",
+                    "candidate_bytes",
+                    "saved_bytes",
+                    "reduction_percent",
+                    "correctness",
+                    "validation"
+                  ],
+                  "additionalProperties": false
                 },
-                "metric": {
-                  "type": "string",
-                  "enum": [
-                    "text_size"
-                  ]
-                },
-                "baseline_bytes": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "candidate_bytes": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "saved_bytes": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "reduction_percent": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "correctness": {
-                  "$ref": "#/$defs/checks"
-                },
-                "validation": {
-                  "$ref": "#/$defs/checks"
+                {
+                  "type": "object",
+                  "properties": {
+                    "workload": {
+                      "type": "string"
+                    },
+                    "candidate_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metric": {
+                      "type": "string",
+                      "enum": [
+                        "runtime"
+                      ]
+                    },
+                    "baseline_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "candidate_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "saved_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "reduction_percent": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "correctness": {
+                      "$ref": "#/$defs/checks"
+                    },
+                    "validation": {
+                      "$ref": "#/$defs/checks"
+                    }
+                  },
+                  "required": [
+                    "workload",
+                    "candidate_id",
+                    "metric",
+                    "baseline_seconds",
+                    "candidate_seconds",
+                    "saved_seconds",
+                    "reduction_percent",
+                    "correctness",
+                    "validation"
+                  ],
+                  "additionalProperties": false
                 }
-              },
-              "required": [
-                "candidate_id",
-                "metric",
-                "baseline_bytes",
-                "candidate_bytes",
-                "saved_bytes",
-                "reduction_percent",
-                "correctness",
-                "validation"
-              ],
-              "additionalProperties": false
+              ]
             }
           },
           "required": [
@@ -281,48 +347,96 @@
           "type": "boolean"
         },
         "result": {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "completed",
-                "failed",
-                "blocked",
-                "interrupted",
-                "pending"
-              ]
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "blocked",
+                    "interrupted",
+                    "pending"
+                  ]
+                },
+                "correctness": {
+                  "$ref": "#/$defs/checks"
+                },
+                "baseline_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "candidate_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "failure_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "correctness",
+                "baseline_bytes",
+                "candidate_bytes",
+                "failure_reason"
+              ],
+              "additionalProperties": false
             },
-            "correctness": {
-              "$ref": "#/$defs/checks"
-            },
-            "baseline_bytes": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "candidate_bytes": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "failure_reason": {
-              "type": [
-                "string",
-                "null"
-              ]
+            {
+              "type": "object",
+              "properties": {
+                "baseline_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "blocked",
+                    "interrupted",
+                    "pending"
+                  ]
+                },
+                "correctness": {
+                  "$ref": "#/$defs/checks"
+                },
+                "candidate_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "failure_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "baseline_seconds",
+                "status",
+                "correctness",
+                "candidate_seconds",
+                "failure_reason"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "status",
-            "correctness",
-            "baseline_bytes",
-            "candidate_bytes",
-            "failure_reason"
-          ],
-          "additionalProperties": false
+          ]
         }
       },
       "required": [
