@@ -259,7 +259,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
         }),
     tool(
         "tune_pass_order",
-        "For project or file targets, default to automatic search over the widest dependency-compatible orders across and within stages. Grid exhausts the distinct pipelines. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Use manual mode for an exact sequence supported by evidence. For one named function, use patch mode to measure one tuning candidate. Supply an incremental unified diff in request.diff editing only llvm/lib/Passes/PassBuilderPipelines.cpp. Guard the pass sequence by target file and IR linkage name. For bounded InstCombine runs use instcombine<no-verify-fixpoint> when available.",
+        "For project or file targets, default to automatic search over the widest dependency-compatible orders across and within stages. Grid exhausts the distinct pipelines. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Use manual mode for an exact sequence supported by evidence. For one named function, use patch mode to measure one tuning candidate. Supply an incremental unified diff in request.diff editing only llvm/lib/Passes/PassBuilderPipelines.cpp. Guard the pass sequence by target file and IR linkage name. Select pass spellings supported by the measured compiler using compiler_capabilities.",
         Type.Object({...common, request: passOrderRequest}),
         async (p, signal) => {
           const req = p.request;

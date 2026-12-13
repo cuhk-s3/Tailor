@@ -44,11 +44,13 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   ];
   let turn = 0;
   let reportUsage = true;
+  let initialInstructions = "";
   const advertised = new Set<string>();
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const input = JSON.parse(body);
+    if (turn === 0) initialInstructions = JSON.stringify([input.messages, input.tools]);
     for (const item of input.tools ?? []) advertised.add(item.function.name);
     const call = calls[turn++];
     res.writeHead(200, {"Content-Type": "text/event-stream"});
@@ -118,6 +120,10 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       });
   await run("work", output, "-n", "1");
   assert.ok(advertised.has("tune_pass_order"));
+  assert.match(initialInstructions, /request\.target\.symbol/);
+  assert.doesNotMatch(
+      initialInstructions,
+      /deflate\.c|longest_match|cold initialization code|instcombine<no-verify-fixpoint>/i);
   const traces = await readdir(join(dir, "work/trajectory"));
   const trace = await readFile(
       join(dir, "work/trajectory", traces.find(name => name.endsWith(".jsonl"))!), "utf8");
