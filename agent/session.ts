@@ -99,8 +99,23 @@ export class Session {
       `- Compiler: ${this.compiler.revision ?? this.compiler.version}`,
       `- Baseline: ${this.control?.result.baseline ?? "pending"}`,
       `- Best measured trial: ${this.best ?? "baseline"}`,
-      `- Remaining rounds: ${this.remaining ?? "unlimited"}`, "", "## Experiments", ""
+      `- Remaining rounds: ${this.remaining ?? "unlimited"}`
     ];
+    for (const profile of this.analysis.profileInfo()) {
+      lines.push(
+          "", `## Profile ${profile.id} (${profile.metric})`, "",
+          `Source: ${JSON.stringify(profile.source)}`);
+      if (profile.samples !== undefined) lines.push(`Total CPU samples: ${profile.samples}`);
+      if (profile.issue) lines.push(`Collection issue: ${profile.issue}`);
+      if (profile.symbols) lines.push("");
+      for (const row of this.analysis.profileRows(profile.id).items.slice(0, 10)) {
+        const weight = profile.samples ?
+            `${row.value} samples (${(100 * row.value / profile.samples).toFixed(1)}%)` :
+            `${row.value} bytes`;
+        lines.push(`- ${weight}  ${row.image}  ${row.symbol}`);
+      }
+    }
+    lines.push("", "## Experiments", "");
     for (const e of this.exposures)
       lines.push(`- ${e.id} exposed ${e.options.map(o => o.name).join(", ")} (parent ${
           e.parent ?? "baseline"}).`);
@@ -211,8 +226,23 @@ export class Session {
       const result = await this.backend.measure(setup, plan, dir, undefined, signal);
       await save(join(this.options.work, "baseline.json"), {...setup, result});
       await this.analysis.register("baseline", result);
+      if (this.backend.collectProfile) await this.profileBuild(setup, "baseline", signal);
       this.control = {plan, result};
       this.setup = setup;
+      await this.writeContext();
+      return {...result, profiles: this.analysis.profileInfo()};
+    });
+  }
+  private async profileBuild(setup: Setup, build: string, signal?: AbortSignal) {
+    if (!this.backend.collectProfile) throw new Error("Backend does not support profiling");
+    const directory = this.analysis.buildDirectory(build);
+    const profile = await this.backend.collectProfile(setup, directory, signal);
+    return this.analysis.registerProfile(build, profile);
+  }
+  async collectProfile(build: string, signal?: AbortSignal) {
+    return this.exclusive(async () => {
+      if (!this.setup) throw new Error("Establish a baseline before collecting a profile");
+      const result = await this.profileBuild(this.setup, build, signal);
       await this.writeContext();
       return result;
     });
@@ -356,6 +386,10 @@ export class Session {
         await save(join(staging, "result.json"), summary);
         await this.writeContext(summary);
         await copyFile(join(this.options.work, "shared-context.md"), join(staging, "shared-context.md"));
+        for (const profile of this.analysis.profileInfo()) {
+          if (!profile.imported)
+            await copyFile(join(this.options.work, profile.path), join(staging, profile.path));
+        }
         const history = structuredClone(this.history);
         for (const trial of history) {
           delete trial.proposal.evidence;

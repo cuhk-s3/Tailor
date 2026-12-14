@@ -43,6 +43,9 @@ test(
         artifact: "{build}/app"
       };
       assert.ok((await s.establish(recipe)).baseline > 0);
+      const sizes = s.analysis.profileRows("baseline-profile", "main");
+      if (process.platform === "linux") assert.ok(sizes.items[0].value > 0);
+      assert.equal(s.analysis.profileInfo()[0].metric, "text-symbol-bytes");
       await assert.rejects(s.establish(recipe));
       assert.equal((await run("nonexistent-pass")).trial.status, "failed");
       const trial = (await run("function(mem2reg,instcombine),globaldce")).trial;
@@ -96,6 +99,20 @@ test("file tuning follows measured source paths through search, inheritance and 
   await assert.rejects(call(["unit.c"], manual), /captured in the baseline/);
   await call(undefined, {mode: "manual", settings: [{name: "driver:argv", value: ["-DGLOBAL", "-O0"]}]});
   await call(["{project}/decoder/unit.c"], manual, "001");
+  const profiler = compilerTools(s).find(t => t.name === "collect_profile")!;
+  const collect = (build: string) =>
+      profiler.execute("profile", {build}, undefined, undefined, {} as never);
+  await assert.rejects(collect("unknown"), /Unknown measured build/);
+  await collect("002.1");
+  await collect("002.1.control");
+  await collect("002.1");
+  assert.equal(s.remaining, 1);
+  const candidate = "002.1-profile", control = "002.1.control-profile";
+  if (process.platform === "linux") {
+    assert.ok(s.analysis.profileRows(control, "padding").total);
+    assert.equal(s.analysis.profileRows(candidate, "padding").total, 0);
+  }
+  s.analysis.validate([candidate, control, "002.1-2-profile"]);
   const decoder = {
     name: "frontend:argv",
     values: Array.from({length: 3}, (_, i) => ["-D", "EXTRA=" + i])
@@ -130,6 +147,9 @@ test("file tuning follows measured source paths through search, inheritance and 
   assert.deepEqual(
       pairs, new Set(decoder.values.flatMap(a => other.values.map(b => a[1] + "/" + b[1]))));
   assert.equal((await s.finish()).candidate, "003");
+  const exported = JSON.parse(await readFile(join(output, "002.1.profile.json"), "utf8"));
+  assert.equal(exported.build, "002.1");
+  assert.match(await readFile(join(output, "shared-context.md"), "utf8"), /002.1.control-profile/);
   const replay = join(dir, "replay");
   await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);
   await command([join(replay, "build/app")]);

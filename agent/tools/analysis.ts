@@ -3,17 +3,27 @@ import {Type} from "typebox";
 import type {Session} from "../session.ts";
 import {text, tool} from "./definition.ts";
 
+export function profileTool(s: Session) {
+  return tool(
+      "collect_profile",
+      "Collect a fresh objective-specific profile of one retained measured build. Choose a sample or paired control build ID from analysis_context. Returns a new evidence ID and the largest symbol weights. Uses no experiment rounds.",
+      Type.Object({build: text}), (p, signal) => s.collectProfile(p.build, signal));
+}
+
 export function analysisTools(s: Session) {
   return [
     tool(
         "analysis_context",
-        "List measured builds, supplied inputs and shared reports. Select a build to list captured units or look up an exact function across collected reports and external inputs.",
+        "List measured builds, supplied inputs, profiles and shared reports. Select a profile ID for ranked symbol weights, optionally filtered by exact symbol. Select a build to list captured units or look up an exact function across collected reports and external inputs.",
         Type.Object({
           build: Type.Optional(text),
+          profile: Type.Optional(text),
           symbol: Type.Optional(text),
           offset: Type.Optional(Type.Integer({minimum: 0}))
         }),
-        (p, signal) => {
+        async (p, signal) => {
+          if (p.profile && p.build) throw new Error("Select a build or a profile");
+          if (p.profile) return s.analysis.profileRows(p.profile, p.symbol, p.offset);
           if (p.build && p.symbol) throw new Error("Select a build or a symbol");
           return p.symbol ? s.analysis.lookup(p.symbol, p.offset, signal) :
                             s.analysis.catalog(p.build, p.offset);

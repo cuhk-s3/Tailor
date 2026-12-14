@@ -1,3 +1,4 @@
+import {collectProfile} from "./profile.ts";
 import {llvmAnalysis} from "./remarks.ts";
 import {mkdir, readFile} from "node:fs/promises";
 import {isolated} from "./sandbox.ts";
@@ -112,6 +113,7 @@ export function llvmBackend(
   return {
     name: "LLVM",
     analysis: llvmAnalysis,
+    collectProfile,
     compiler,
     measure(setup, plan, directory, control, signal) {
       return measure(setup, plan, directory, control, signal, prepared.get(setup)?.get(plan.patch));

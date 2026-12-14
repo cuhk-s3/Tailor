@@ -39,6 +39,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         }
       }
     ],
+    ["collect_profile", {build: "001.3"}],
     ["update_shared_context", {notes: "The inliner thresholds were compared in trial 001."}],
     ["finish", {}],
   ];
@@ -132,6 +133,13 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   const overview = await readFile(join(output, "shared-context.md"), "utf8");
   assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
   assert.match(overview, /001 tune_parameters .*completed, 15 samples/);
+  assert.match(overview, /## Profile baseline-profile \(cpu-samples\)/);
+  const profile = JSON.parse(await readFile(join(output, "baseline.profile.json"), "utf8"));
+  const candidateProfile = JSON.parse(await readFile(join(output, "001.3.profile.json"), "utf8"));
+  assert.equal(candidateProfile.metric, "cpu-samples");
+  assert.equal(candidateProfile.build, "001.3");
+  assert.equal(profile.metric, "cpu-samples");
+  assert.ok(profile.rows.length || profile.issue);
   assert.match(overview, /Validated selection:/);
   assert.match(overview, /## Agent notes\n\nThe inliner thresholds were compared in trial 001/);
   assert.ok(!advertised.has("bash"));

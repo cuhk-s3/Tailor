@@ -44,7 +44,14 @@ test("join actual pass decisions with final codegen, paired measurements and ext
   const control = await compile("control"),
         candidate = await compile("candidate", "function(mem2reg,instcombine)");
   const pool = new SharedAnalysis(root, root, llvmAnalysis);
-  await pool.initialize(["notes.opt.yaml", "build.s"]);
+  await writeFile(join(inputs, "2-cpu.profile.json"), JSON.stringify({
+    metric: "cpu-samples",
+    source: ["workload"],
+    rows: [{image: "b", symbol: "kernel", value: 2}, {image: "a", symbol: "kernel", value: 7}]
+  }));
+  await pool.initialize(["notes.opt.yaml", "build.s", "cpu.profile.json"]);
+  assert.equal(pool.profileInfo()[0].samples, 9);
+  assert.deepEqual(pool.profileRows("input-2", "kernel").items.map(r => r.image), ["a", "b"]);
   await pool.register(
       "001.1",
       {analysis: {control, candidate}, ratio: 1.1, candidate: 110, baseline: 100, bundle: root});

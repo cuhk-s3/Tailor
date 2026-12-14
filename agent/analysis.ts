@@ -1,3 +1,4 @@
+import {parseProfile, type Profile} from "./profile.ts";
 import {createHash} from "node:crypto";
 import {mkdir, readFile, realpath, rename, writeFile} from "node:fs/promises";
 import {basename, join, relative, resolve} from "node:path";
@@ -94,6 +95,7 @@ export function deltas(current: FunctionEvidence[], prior: FunctionEvidence[]) {
   ];
 }
 export class SharedAnalysis {
+  private readonly profiles = new Map<string, {profile: Profile; path: string; imported: boolean}>();
   private readonly builds = new Map<string, Build>();
   private readonly symbols = new Map<string, Set<string>>();
   private readonly reports = new Map<string, Entry>();
@@ -110,6 +112,44 @@ export class SharedAnalysis {
     this.project = project;
     this.provider = provider;
   }
+  profileInfo() {
+    return Array.from(
+        this.profiles,
+        ([id, {profile: p, path, imported}]) => ({
+          path,
+          imported,
+          build: p.build,
+          id,
+          metric: p.metric,
+          source: p.source,
+          project: p.project,
+          compilerRevision: p.compilerRevision,
+          issue: p.issue,
+          symbols: p.rows.length,
+          samples: p.metric === "cpu-samples" ? p.rows.reduce((sum, r) => sum + r.value, 0) : undefined
+        }));
+  }
+  profileRows(id: string, symbol?: string, offset = 0) {
+    const profile = this.profiles.get(id)?.profile;
+    if (!profile) throw new Error("Unknown profile: " + id);
+    return page(symbol ? profile.rows.filter(r => r.symbol === symbol) : profile.rows, offset);
+  }
+  async registerProfile(build: string, profile: Profile) {
+    let stem = build;
+    for (let n = 2; this.profiles.has(stem + "-profile"); n++) stem = build + "-" + n;
+    const id = stem + "-profile", path = stem + ".profile.json";
+    profile = {...profile, build, rows: profile.rows.toSorted((a, b) => b.value - a.value)};
+    await this.put(path, profile);
+    this.profiles.set(id, {profile, path, imported: false});
+    await this.flush();
+    const info = this.profileInfo().find(entry => entry.id === id)!;
+    return {...info, top: profile.rows.slice(0, 10)};
+  }
+  buildDirectory(id: string) {
+    const build = this.builds.get(id);
+    if (!build) throw new Error("Unknown measured build: " + id);
+    return build.directory;
+  }
   private async put(path: string, data: unknown) {
     const file = join(this.work, path);
     await writeFile(file + ".tmp", JSON.stringify(data, null, 2));
@@ -120,6 +160,7 @@ export class SharedAnalysis {
       work: this.work,
       conditions: this.conditions,
       inputs: this.inputs,
+      profiles: this.profileInfo(),
       builds: [...this.builds.values()].map(
           ({directory, ...b}) => ({...b, directory: relative(this.work, directory)})),
       reports: [...this.reports.values()]
@@ -134,6 +175,11 @@ export class SharedAnalysis {
       const id = "input-" + i, path = join("inputs", i + "-" + basename(origin)),
             item: Snapshot = {id, path, origin};
       try {
+        if (origin.endsWith(".profile.json")) {
+          const profile = parseProfile(await readFile(join(this.work, path), "utf8"));
+          profile.rows.sort((a, b) => b.value - a.value);
+          this.profiles.set(id, {profile, path, imported: true});
+        }
         const report = await this.provider?.importFile?.(join(this.work, path));
         if (report) {
           item.report = join("analysis", id + ".json");
@@ -160,7 +206,7 @@ export class SharedAnalysis {
   }
   validate(ids: string[] = []) {
     for (const id of ids)
-      if (!this.inputs.some(i => i.id === id) && !this.reports.has(id))
+      if (!this.inputs.some(i => i.id === id) && !this.reports.has(id) && !this.profiles.has(id))
         throw new Error("Unknown shared evidence: " + id);
   }
   async checkFeedback(f?: Feedback) {
@@ -209,6 +255,7 @@ export class SharedAnalysis {
       const m = this.manifest();
       return {
         summary: "shared-context.md",
+        profiles: m.profiles,
         conditions: m.conditions,
         inputs: page(m.inputs, offset),
         builds: page(m.builds, offset),

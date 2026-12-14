@@ -1,3 +1,4 @@
+import type {Profile} from "../profile.ts";
 import type {AnalysisProvider} from "../analysis.ts";
 export interface Toolchain {
   executable: string;
@@ -81,6 +82,7 @@ export interface CustomizationBackend {
   name: string;
   compiler: Toolchain;
   analysis?: AnalysisProvider;
+  collectProfile?(setup: Setup, analysisDirectory: string, signal?: AbortSignal): Promise<Profile>;
   baseline(objective: Objective): Plan;
   measure(setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal):
       Promise<Measurement>;
