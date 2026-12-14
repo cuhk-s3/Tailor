@@ -27,6 +27,7 @@ export function capabilitiesTool(s: Session) {
           nextOffset: offset + limit < matches.length ? offset + limit : null,
           passes: backend.passes,
           heuristics: backend.heuristics,
+          heuristicFunctions: backend.heuristicFunctions,
           regions: backend.regions
         };
       });

@@ -291,6 +291,54 @@ test(
       assert.equal((await git("status", "--porcelain")).out, "");
     });
 
+test("function-scoped heuristic edits are checked against the selected parent", async t => {
+  const root = await mkdtemp(join(tmpdir(), "compiler-function-scope-"));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const file = "llvm/lib/Target/X86/X86InstrInfo.cpp";
+  const symbol = "X86InstrInfo::getOutliningCandidateInfo";
+  const source = `// A comment can contain a fake brace } or a declaration.
+int ${symbol}(int cost) {
+  return cost;
+}
+int neighbor() { return 1; }
+`;
+  const write = (value: string) => writeFile(join(root, file), value);
+  const git = (...args: string[]) => command(["git", "-C", root, ...args]);
+  await mkdir(dirname(join(root, file)), {recursive: true});
+  await write(source);
+  await git("init", "-q");
+  await git("add", ".");
+  await git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "-qm", "source");
+  const b = llvmBackend({
+    executable: "clang",
+    version: "fixture",
+    source: root,
+    revision: (await git("rev-parse", "HEAD")).out.trim()
+  });
+  const key = "x86-outlining-cost", scope = {heuristic: key};
+  assert.equal(b.heuristicFunctions?.[key], symbol);
+  const parentSource = source.replace("return 1;", "return 2;");
+  await write(parentSource);
+  const neighbor = (await git("diff")).out;
+  await assert.rejects(b.change(base, scope, neighbor), /Outside selected heuristic function body/);
+  const parent = await b.change(base, {region: "back-end"}, neighbor);
+  await git("add", ".");
+  const changed = parentSource.replace("return cost;", "if (cost > 1) { return 2; }\n  return cost;");
+  await write(changed);
+  const allowed = await b.change(parent, scope, (await git("diff")).out);
+  assert.match(allowed.patch, /if \(cost > 1\)/);
+  assert.match(allowed.patch, /return 2;/);
+  for (const invalid
+           of [changed.replace("return 2; }\n", "return 3; }\n")
+                   .replace("int neighbor()", "long neighbor()"),
+               changed.replace("int cost)", "long cost)"),
+               changed.replace("return cost;", "#define EXTERNAL_EFFECT 1\n  return cost;")]) {
+    await write(invalid);
+    await assert.rejects(
+        b.change(parent, scope, (await git("diff")).out), /Outside selected heuristic function body/);
+  }
+});
+
 test("Optuna receives measured scores and pruned trials", async t => {
   try {
     await command(["python3", "-c", "import optuna"]);

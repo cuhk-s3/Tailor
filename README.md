@@ -5,7 +5,7 @@ CompilerAgent builds a customized compiler for a particular project and workload
 | Level | What can change | Tools |
 | --- | --- | --- |
 | Tuning | Joint search over build-wide and per-file parameters, and project-, file- or function-specific pass order | `tune_parameters`, `tune_pass_order` |
-| Heuristic | How the compiler chooses among legal alternatives, within specified implementation files | `change_heuristic` |
+| Heuristic | How the compiler chooses among legal alternatives, within specified implementation files or cost-model functions | `change_heuristic` |
 | Optimization | The implementation of a middle-end transformation or back-end optimization | `change_optimization` |
 
 Use the optional `expose_parameters` step to make hardcoded policy values searchable on a prepared compiler. For both tuning tools, the agent defaults to a tuner-guided search of relevant parameter values or pass orders. The agent specifies an exact candidate only when measurements or compiler analysis strongly support it. Changing a decision rule in source carries a greater correctness burden than selecting a configuration. Changing a transformation can also change its legality conditions or emitted code. Every candidate must pass the project's frozen checks before its performance or code size can qualify it for delivery. The delivered result records the highest level used in its ancestry.

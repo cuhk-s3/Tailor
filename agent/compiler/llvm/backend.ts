@@ -30,7 +30,18 @@ const supportedPasses: Record < string, string[] >= {
   loop: loops,
   "loop-mssa": [...loops, "licm"],
 };
+const costFunctions = {
+  "x86-outlining-cost":
+      {file: "llvm/lib/Target/X86/X86InstrInfo.cpp", symbol: "X86InstrInfo::getOutliningCandidateInfo"},
+  "ir-outlining-cost":
+      {file: "llvm/lib/Transforms/IPO/IROutliner.cpp", symbol: "IROutliner::findCostBenefit"},
+  "spill-weight":
+      {file: "llvm/lib/CodeGen/CalcSpillWeights.cpp", symbol: "VirtRegAuxInfo::weightCalcHelper"}
+};
+const heuristicFunctions: Record<string, string> =
+    Object.fromEntries(Object.entries(costFunctions).map(([name, entry]) => [name, entry.symbol]));
 const heuristics: Record < string, string[] >= {
+  ...Object.fromEntries(Object.entries(costFunctions).map(([name, entry]) => [name, [entry.file]])),
   inlining: ["llvm/lib/Analysis/InlineCost.cpp", "llvm/lib/Analysis/InlineAdvisor.cpp"],
   "allocation-priority": ["llvm/lib/CodeGen/RegAllocPriorityAdvisor.cpp"],
   eviction: ["llvm/lib/CodeGen/RegAllocEvictionAdvisor.cpp"],
@@ -156,6 +167,7 @@ export function llvmBackend(
     parameters,
     passes,
     heuristics,
+    heuristicFunctions,
     regions,
     configure(parent, values, files) {
       if (!Object.keys(values).length) throw new Error("Supply at least one parameter");
@@ -219,7 +231,7 @@ export function llvmBackend(
         if ("heuristic" in scope) return !addOrDelete && heuristics[scope.heuristic].includes(path);
         return regions[scope.region].some(prefix => path.startsWith(prefix)) &&
             /(?:\.(?:cpp|c|h|hpp|inc|td|def)|\/CMakeLists\.txt)$/.test(path);
-      }, signal);
+      }, signal, "heuristic" in scope ? heuristicFunctions[scope.heuristic] : undefined);
       if ("functionTarget" in scope) {
         const {file, symbol} = scope.functionTarget;
         const previous = parent.functionTargets ?? {};

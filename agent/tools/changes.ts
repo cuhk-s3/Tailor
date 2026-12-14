@@ -16,7 +16,7 @@ export function sourceTools(s: Session) {
   return [
     tool(
         "change_heuristic",
-        "Implement a full decision rule for the observed opportunity. Combine the relevant decision features, profitability terms and affected cases within the selected heuristic scope. A hardcoded decision may motivate a new feature, formula or branch. Use expose_parameters and tune_parameters when only its constant value should vary. State the invariant and expected effect.",
+        "Implement a full decision rule for the observed opportunity. Combine the relevant decision features, profitability terms and affected cases within the selected heuristic scope. Check compiler_capabilities for file and function-body limits. A hardcoded decision may motivate a new feature, formula or branch. Use expose_parameters and tune_parameters when only its constant value should vary. State the invariant and expected effect.",
         Type.Object({...proposal, heuristic: text}),
         (p, signal) => s.experiment(
             "change_heuristic", p, {scope: {heuristic: p.heuristic}, diff: p.diff}, signal)),

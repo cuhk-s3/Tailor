@@ -87,6 +87,7 @@ export interface CustomizationBackend {
   parameters: Record<string, Domain>;
   passes: Record<string, string[]>;
   heuristics: Record<string, string[]>;
+  heuristicFunctions?: Record<string, string>;
   regions: Record<Region, string[]>;
   configure(parent: Plan, values: Record<string, ParameterValue>, files?: string[]): Plan;
   pipeline(stages: Stage[]): string;
