@@ -16,6 +16,7 @@ export interface Plan {
   level: Level;
   pipeline?: string;
   filePipelines?: Record<string, string|null>;
+  exposedParameters?: Record<string, Domain>;
   functionTargets?: Record<string, string[]>;
   patch: string
 }
@@ -68,7 +69,15 @@ export interface Domain {
   kind: "value"|"switch"|"argv";
   choices?: string[];
 }
+export interface ParameterExposure {
+  files: string[];
+  options: {name: string; defaultValue: number | boolean}[];
+  diff: string;
+}
 export interface CustomizationBackend {
+  exposeParameters?
+      (setup: Setup, parent: Plan, exposure: ParameterExposure, directory: string, control: string,
+       signal?: AbortSignal): Promise<{plan: Plan; result: Measurement}>;
   name: string;
   compiler: Toolchain;
   analysis?: AnalysisProvider;

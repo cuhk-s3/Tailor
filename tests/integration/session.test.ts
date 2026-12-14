@@ -282,3 +282,93 @@ int main(void) { return 0; }`);
     assert.doesNotMatch(log, /Untouched.cpp/);
   }
 });
+
+test("expose a hardcoded policy before searching a branch-local option", async t => {
+  const project = await mkdtemp(join(tmpdir(), "compiler-expose-"));
+  t.after(() => rm(project, {recursive: true, force: true}));
+  await writeFile(join(project, "app.c"), `
+#if FIXTURE_POLICY == 0
+void padding(void) { ${"__asm__(\"nop\");".repeat(256)} }
+#endif
+int main(void) { return 0; }`);
+  const s = await Session.create(
+      {
+        project,
+        work: join(project, "work"),
+        output: join(project, "out"),
+        objective: "code-size",
+        limit: 1,
+        context: []
+      },
+      fixture.backend);
+  await s.establish({
+    build: [["{compiler}", "app.c", "-o", "{build}/app"]],
+    tests: [["{build}/app"]],
+    artifact: "{build}/app"
+  });
+  const tools = compilerTools(s);
+  const call = async (name: string, args: object) => {
+    const result = await tools.find(tool => tool.name === name)!.execute(
+        "test", args as never, undefined, undefined, {} as never);
+    return JSON.parse(result.content[0].type === "text" ? result.content[0].text : "");
+  };
+  const file = "llvm/lib/Analysis/InlineCost.cpp";
+  const diff = `--- a/${file}
++++ b/${file}
+@@ -10,3 +10,14 @@
+   std::vector<char *> args(argv, argv + argc);
+-  args.push_back((char *)"-DFIXTURE_POLICY=0");
++  bool enabled = false;
++  for (auto i = args.begin(); i != args.end(); ) {
++    if (!strcmp(*i, "--help-hidden")) {
++      puts("  --fixture-policy=<uint> - Fixture policy"); fflush(stdout);
++    }
++    if (!strcmp(*i, "-mllvm") && i + 1 != args.end() &&
++        !strncmp(i[1], "--fixture-policy=", 17)) {
++      enabled = strcmp(i[1] + 17, "0");
++      i = args.erase(i, i + 2);
++    } else ++i;
++  }
++  args.push_back((char *)(enabled ? "-DFIXTURE_POLICY=1" : "-DFIXTURE_POLICY=0"));
+   args.push_back(nullptr);
+`;
+  const exposure = {
+    rationale: "Expose the fixture policy",
+    files: [file],
+    options: [{name: "fixture-policy", defaultValue: 0}],
+    diff
+  };
+  await assert.rejects(
+      call("expose_parameters", {...exposure, files: ["llvm/lib/Analysis/Other.cpp"]}), /scope/);
+  await assert.rejects(
+      call("expose_parameters", {...exposure, options: [{name: "fixture-policy", defaultValue: 1}]}),
+      /Explicit option defaults/);
+  const {parent} = await call("expose_parameters", exposure);
+  assert.equal(s.remaining, 1);
+  assert.equal(s.status().best, undefined);
+  const catalog = {query: "fixture-policy"};
+  assert.equal((await call("compiler_capabilities", catalog)).total, 0);
+  assert.equal((await call("compiler_capabilities", {...catalog, parent})).total, 1);
+  const search = await call("tune_parameters", {
+    parent,
+    rationale: "Compare policy values",
+    request: {
+      mode: "automatic",
+      tuner: "grid",
+      space: [{name: "fixture-policy", files: ["app.c"], min: 0, max: 1, step: 1}]
+    }
+  });
+  assert.equal(search.trial.status, "completed", search.trial.error);
+  assert.equal(search.trial.samples, 2);
+  assert.equal(search.trial.level, "tuning");
+  assert.ok(search.trial.best.ratio < 1);
+  const result = await s.finish();
+  assert.equal(result.candidate, search.trial.id);
+  assert.equal(result.exposures?.[0].id, parent);
+  const config = JSON.parse(await readFile(join(s.options.output, "config.json"), "utf8"));
+  assert.deepEqual(
+      config.plan.fileParameters["app.c"]["fixture-policy"], ["-mllvm", "--fixture-policy=1"]);
+  await command(
+      [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(project, "replay")]);
+  await command([join(project, "replay/build/app")]);
+});

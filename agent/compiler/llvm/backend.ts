@@ -1,10 +1,12 @@
 import {llvmAnalysis} from "./remarks.ts";
+import {mkdir, readFile} from "node:fs/promises";
+import {isolated} from "./sandbox.ts";
 import {dirname, join, resolve} from "node:path";
 import {command, CommandError} from "./process.ts";
 import {fileURLToPath} from "node:url";
 import {measure} from "./evaluate.ts";
 import {discover} from "./build.ts";
-import {type Toolchain, type CustomizationBackend, type Domain, type ParameterSettings, type Region, IncompatibleParameters, validateValue} from "../customization.ts";
+import {type Toolchain, type CustomizationBackend, type Domain, type Setup, type ParameterSettings, type Region, IncompatibleParameters, validateValue} from "../customization.ts";
 import {scopedDiff} from "./source.ts";
 
 import {parseOptions, parameterArgs} from "./options.ts";
@@ -94,11 +96,57 @@ export async function openLLVM(
 export function llvmBackend(
     compiler: Toolchain, parameters: Record<string, Domain> = {},
     passes = supportedPasses): CustomizationBackend {
+  // The default check leaves a complete compiler even on hosts without incremental LLVM builds.
+  const prepared = new WeakMap<Setup, Map<string, string>>();
   return {
     name: "LLVM",
     analysis: llvmAnalysis,
     compiler,
-    measure,
+    measure(setup, plan, directory, control, signal) {
+      return measure(setup, plan, directory, control, signal, prepared.get(setup)?.get(plan.patch));
+    },
+    async exposeParameters(setup, parent, exposure, directory, control, signal) {
+      const existing = {...parameters, ...parent.exposedParameters};
+      const names = new Set<string>();
+      for (const {name} of exposure.options) {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name) || Object.hasOwn(existing, name) || names.has(name))
+          throw new Error("Expected a distinct new LLVM option: " + name);
+        names.add(name);
+      }
+      const patch = await scopedDiff(
+          compiler, parent.patch, exposure.diff,
+          (path, created) => !created && exposure.files.includes(path) &&
+              /^llvm\/(lib|include)\/.*\.(cpp|h|inc)$/.test(path),
+          signal);
+      const plan = {...parent, patch, exposedParameters: {...parent.exposedParameters}};
+      const result = await measure(setup, plan, directory, control, signal);
+      const clang = join(directory, "candidate/compile/llvm-build/bin/clang");
+      const probe = join(directory, "option-probe");
+      await mkdir(probe);
+      const args = [clang, "-x", "c", "-c", "/dev/null", "-o", "/dev/null"];
+      // Redirect the complete hidden help to a file: the process runner bounds captured output.
+      const helpFile = join(directory, "options.log");
+      await isolated([...args, "-mllvm", "--help-hidden"], probe, probe, helpFile, signal);
+      const catalog = parseOptions("llvm", await readFile(helpFile, "utf8"));
+      const defaults: Record<string, number|boolean> = {};
+      for (const {name, defaultValue} of exposure.options) {
+        const domain = catalog[name];
+        if (!domain) throw new Error("Patched compiler did not advertise LLVM option: " + name);
+        plan.exposedParameters[name] = domain;
+        defaults[name] = defaultValue;
+      }
+      const explicit = join(directory, "explicit-defaults");
+      await mkdir(explicit);
+      const withDefaults =
+          await measure(setup, this.configure(plan, defaults), explicit, control, signal, clang);
+      if (setup.objective === "code-size" && result.candidate !== withDefaults.candidate)
+        throw new Error(
+            "Explicit option defaults changed the text size compared with the unset options");
+      const cache = prepared.get(setup) ?? new Map<string, string>();
+      cache.set(patch, clang);
+      prepared.set(setup, cache);
+      return {plan, result};
+    },
     baseline: objective => ({
       level: "baseline",
       parameters: {},
@@ -111,7 +159,9 @@ export function llvmBackend(
     regions,
     configure(parent, values, files) {
       if (!Object.keys(values).length) throw new Error("Supply at least one parameter");
-      for (const [key, value] of Object.entries(values)) validateValue(parameters, key, value);
+      const domains =
+          parent.exposedParameters ? {...parameters, ...parent.exposedParameters} : parameters;
+      for (const [key, value] of Object.entries(values)) validateValue(domains, key, value);
       function update(previous: ParameterSettings, global?: ParameterSettings) {
         const settings = {...previous};
         if (greedy.some(key => Object.hasOwn(values, key))) {
@@ -131,7 +181,7 @@ export function llvmBackend(
         }
         for (const [key, value] of Object.entries(values)) {
           delete settings[key];
-          settings[key] = parameterArgs(parameters[key], value);
+          settings[key] = parameterArgs(domains[key], value);
         }
         return settings;
       }

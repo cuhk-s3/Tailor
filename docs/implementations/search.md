@@ -12,6 +12,10 @@ The agent chooses the search space for each round. Grid explores the full Cartes
 {"rationale":"Explore how general and cold call-site thresholds interact on this workload","request":{"mode":"automatic","tuner":"optuna","budget":32,"space":[{"name":"inline-threshold","min":0,"max":500,"step":10},{"name":"inline-cold-callsite-threshold","min":0,"max":100,"step":5}]}}
 ```
 
+For a hardcoded numeric or boolean policy value, optionally call `expose_parameters` with the measured parent, rationale, existing LLVM source files, new option names and original defaults, and an incremental diff. Keep the decision rule, types and legality checks intact. Existing options in the pinned compiler's hidden help can be tuned directly. The LLVM backend checks the declared file scope, runs the project checks with the options unset, discovers the new options in the patched compiler and repeats the project checks with the declared defaults passed explicitly. For code size both configurations must reproduce the parent's measured text size. These checks cover the frozen project and do not prove semantic equivalence for other inputs.
+
+The tool returns a prepared parent ID. Use it in `compiler_capabilities` to inspect the additional options and in `tune_parameters` to start a manual, Grid or Optuna search. Preparation uses no experiment round and does not compete for selection. Descendants inherit the options and cumulative diff. Sibling branches retain their own catalog. The measured compiler is reused for subsequent samples of the same patch. The delivered `result.json` records preparation IDs, their parents and the declared defaults for tracing trial ancestry.
+
 For either parameter tuning mode, the top-level `files` array supplies the default sources for assignments. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
 
 ```json
@@ -48,7 +52,7 @@ Pass-order tuning uses a separate catalog of production passes. The backend prob
 
 ## Heuristic changes
 
-Use `change_heuristic` to revise how existing legal alternatives are ranked. The LLVM scopes cover inlining, live-interval priority, eviction and target cost estimates. For example, the `eviction` scope admits modifications to the existing RegAllocEvictionAdvisor.cpp. The request names the heuristic, describes the invariant it relies on and supplies an incremental source diff.
+Use `change_heuristic` to revise how existing legal alternatives are ranked. The LLVM scopes cover inlining, live-interval priority, eviction and target cost estimates. For example, the `eviction` scope admits modifications to the existing RegAllocEvictionAdvisor.cpp. Changing a hardcoded ranking formula or introducing a new conditional threshold belongs here. Exposing an existing scalar for a value search belongs in tuning. The request names the heuristic, describes the invariant it relies on and supplies an incremental source diff.
 
 The backend applies the parent diff and then the proposed change in a private Git index against the compiler's pinned revision. When Git rejects a text edit to one existing file, the backend can correct hunk coordinates and counts if each old fragment matches the parent exactly once. If the edit still fails, the agent receives the Git error and can inspect the source and resubmit before the session allocates a trial ID or spends a round. The backend checks every added, modified and deleted path against the actual parent tree. Heuristic changes admit content edits to existing allowlisted regular files only. File-level scope constrains where the implementation can change. The agent and reviewer must still check that the edited decision preserves legality.
 

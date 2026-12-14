@@ -40,8 +40,8 @@ export async function stage(setup: Setup, plan: Plan, dir: string) {
 }
 
 export async function measure(
-    setup: Setup, plan: Plan, directory: string, control?: string,
-    signal?: AbortSignal): Promise<Measurement> {
+    setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal,
+    preparedCompiler?: string): Promise<Measurement> {
   const bundle = join(directory, "bundle");
   await stage(setup, plan, bundle);
   const variants = control ? [["control", control], ["candidate", bundle]] : [["control", bundle]];
@@ -67,9 +67,11 @@ export async function measure(
       build.push("--trace-files", JSON.stringify(Object.keys(plan.functionTargets)));
     if (name === "candidate" && plan.patch && setup.sessionWork) {
       try {
-        const clang = await incrementalCompiler(
-            setup.compiler, join(bundle, "compiler.diff"), join(setup.sessionWork, "llvm-incremental"),
-            join(directory, "llvm-build.log"), signal);
+        const clang =
+            preparedCompiler ??
+            await incrementalCompiler(
+                setup.compiler, join(bundle, "compiler.diff"),
+                join(setup.sessionWork, "llvm-incremental"), join(directory, "llvm-build.log"), signal);
         if (clang) build.push("--prepared-compiler", clang);
       } catch (error) {
         if (error instanceof CommandError) throw new Rejected(error.message);

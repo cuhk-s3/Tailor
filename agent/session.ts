@@ -3,7 +3,7 @@ import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
 import {copyFile, cp, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
 import {basename, dirname, join, resolve} from "node:path";
 import {contained, canonical} from "./paths.ts";
-import {effectiveLevel, Rejected, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
+import {effectiveLevel, Rejected, type ParameterExposure, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
 export type {Recipe, Plan};
 export interface Options {
   project: string;
@@ -55,6 +55,8 @@ export class Session {
   private best?: string;
   private readonly candidates = new Map<string, Candidate>();
   private readonly history: Trial[] = [];
+  private readonly exposures: {id: string; parent?: string; options: ParameterExposure["options"]}[] =
+      [];
   private contextNotes = "";
   private busy = false;
   finished = false;
@@ -99,6 +101,9 @@ export class Session {
       `- Best measured trial: ${this.best ?? "baseline"}`,
       `- Remaining rounds: ${this.remaining ?? "unlimited"}`, "", "## Experiments", ""
     ];
+    for (const e of this.exposures)
+      lines.push(`- ${e.id} exposed ${e.options.map(o => o.name).join(", ")} (parent ${
+          e.parent ?? "baseline"}).`);
     for (const t of this.history) {
       const result = t.best ? `, best candidate/control ratio ${t.best.ratio}` : "";
       const parent = t.proposal.parent ?? "baseline";
@@ -121,6 +126,38 @@ export class Session {
       return {path: "shared-context.md"};
     });
   }
+  parameterDomains(parent?: string) {
+    if (!parent) return this.backend.parameters;
+    const candidate = this.candidates.get(parent);
+    if (!candidate) throw new Error("Unknown measured parent");
+    return {...this.backend.parameters, ...candidate.plan.exposedParameters};
+  }
+  async exposeParameters(p: ParameterExposure&{
+    parent?: string;
+    rationale: string
+  }, signal?: AbortSignal) {
+    return this.exclusive(async () => {
+      if (!this.control || !this.setup || this.explorationComplete)
+        throw new Error("Measured baseline and available budget required");
+      const parent = p.parent ? this.candidates.get(p.parent) : this.control;
+      if (!parent) throw new Error("Unknown measured parent");
+      if (!this.backend.exposeParameters) throw new Error("Backend cannot expose source parameters");
+      const directory = await mkdtemp(join(this.options.work, "exposure-"));
+      const id = basename(directory);
+      await save(join(directory, "proposal.json"), p);
+      const candidate = await this.backend.exposeParameters(
+          this.setup, parent.plan, p, directory, this.control.result.bundle, signal);
+      if (this.setup.objective === "code-size" && candidate.result.candidate !== parent.result.candidate)
+        throw new Error(`Exposed defaults changed parent text size from ${parent.result.candidate} to ${
+            candidate.result.candidate}. Inspect ${id} and repair the patch.`);
+      candidate.plan.level = effectiveLevel(parent.plan.level, "tune_parameters");
+      await this.analysis.register(id, candidate.result);
+      this.exposures.push({id, parent: p.parent, options: p.options});
+      this.candidates.set(id, candidate);
+      await this.writeContext();
+      return {parent: id, options: p.options, measurement: candidate.result};
+    });
+  }
   get remaining() {
     return this.options.limit === undefined ?
         null :
@@ -139,6 +176,7 @@ export class Session {
       remaining: this.remaining,
       budget: this.budget?.status(),
       finished: this.finished,
+      exposures: this.exposures,
       trials: this.history
     };
   }
@@ -301,6 +339,7 @@ export class Session {
         backend: this.backend.name,
         candidate: id ?? null,
         experiments: this.history.filter(t => t.counted).length,
+        exposures: this.exposures.length ? this.exposures : undefined,
         budget: this.budget?.status(),
         level: id ? this.candidates.get(id)!.plan.level : "baseline",
         baseline: result.baseline,

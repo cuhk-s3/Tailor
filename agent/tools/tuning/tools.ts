@@ -1,5 +1,5 @@
 import {Type, type Static, type TProperties} from "typebox";
-import {type CustomizationBackend, IncompatibleParameters, validateValue, type ParameterValue, type Plan, type Stage} from "../../compiler/customization.ts";
+import {type CustomizationBackend, IncompatibleParameters, validateValue, type Domain, type ParameterValue, type Plan, type Stage} from "../../compiler/customization.ts";
 import type {Experiment, Session} from "../../session.ts";
 import {common, text, tool} from "../definition.ts";
 import {tune, type Axis, type Pipelines, type Tuner} from "./tuners.ts";
@@ -91,15 +91,15 @@ const passOrderRequest = Type.Union([
 function distinct(names: string[]) {
   if (new Set(names).size !== names.length) throw new Error("Repeated tuning parameter");
 }
-function parameterAxis(backend: CustomizationBackend, d: Static<typeof dimension>) {
-  const check = (value: ParameterValue) => validateValue(backend.parameters, d.name, value);
+function parameterAxis(domains: Record<string, Domain>, d: Static<typeof dimension>) {
+  const check = (value: ParameterValue) => validateValue(domains, d.name, value);
   if ("values" in d) {
     d.values.forEach(check);
     return {name: d.name, size: d.values.length, value: (i: number) => d.values[i]};
   }
   check(d.min);
   check(d.max);
-  if (d.min > d.max || backend.parameters[d.name].kind !== "value")
+  if (d.min > d.max || domains[d.name].kind !== "value")
     throw new Error("Expected an integer parameter range");
   return {
     name: d.name,
@@ -109,8 +109,10 @@ function parameterAxis(backend: CustomizationBackend, d: Static<typeof dimension
 }
 
 async function parameterSearch(
-    s: Session, backend: CustomizationBackend, space: Static<typeof dimension>[], defaults?: string[]) {
-  const axes = space.map(d => parameterAxis(backend, d));
+    s: Session, backend: CustomizationBackend, space: Static<typeof dimension>[], defaults?: string[],
+    parent?: string) {
+  const domains = parent ? s.parameterDomains(parent) : backend.parameters;
+  const axes = space.map(d => parameterAxis(domains, d));
   const scoped = space.some(d => d.files);
   const tunerAxes: Axis[] = [];
   // Configure interacting settings together for each file, after applying the build-wide settings.
@@ -230,6 +232,22 @@ async function automaticTrial(
   return warning ? {...result, warning} : result;
 }
 
+export function exposureTool(s: Session) {
+  return tool(
+      "expose_parameters",
+      "Optionally expose hardcoded policy constants as named LLVM CLI options before tuning. Preserve the original defaults, decision rule and legality checks. Supply an incremental diff and the LLVM source files it edits. Use the returned parent with tune_parameters.",
+      Type.Object({
+        parent: Type.Optional(text),
+        rationale: text,
+        files: Type.Array(text, {minItems: 1, uniqueItems: true}),
+        options: Type.Array(
+            Type.Object({name: text, defaultValue: Type.Union([Type.Number(), Type.Boolean()])}, closed),
+            {minItems: 1}),
+        diff: Type.String({minLength: 1, maxLength: 1_000_000})
+      }),
+      (p, signal) => s.exposeParameters(p, signal));
+}
+
 export function tuningTools(s: Session, backend: CustomizationBackend) {
   return [
     tool(
@@ -254,7 +272,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
               await sample(backend.configure(parent, values, files));
             }, signal);
           }
-          const {axes, configure} = await parameterSearch(s, backend, req.space, files);
+          const {axes, configure} = await parameterSearch(s, backend, req.space, files, p.parent);
           return automaticTrial(s, "tune_parameters", p, req, axes, configure, signal);
         }),
     tool(
