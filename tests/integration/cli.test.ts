@@ -27,6 +27,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         benchmark: ["{build}/app"]
       }
     ],
+    ["analysis_context", {query: "functions", symbol: "main"}],
     ["finish", {}],
     null,
     [
@@ -121,6 +122,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       });
   await run("work", output, "-n", "1");
   assert.ok(advertised.has("tune_pass_order"));
+  assert.ok(advertised.has("analysis_context"));
+  assert.ok(!advertised.has("query_functions"));
   assert.match(initialInstructions, /request\.target\.symbol/);
   assert.doesNotMatch(
       initialInstructions,
@@ -130,6 +133,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       join(dir, "work/trajectory", traces.find(name => name.endsWith(".jsonl"))!), "utf8");
   assert.match(trace, /"role":"toolResult"/);
   assert.match(trace, /"name":"update_shared_context"/);
+  assert.match(trace, /"name":"analysis_context"/);
+  assert.match(trace, /"matchingUnits":/);
   const overview = await readFile(join(output, "shared-context.md"), "utf8");
   assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
   assert.match(overview, /001 tune_parameters .*completed, 15 samples/);

@@ -268,12 +268,18 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           if (req.mode === "manual") {
             distinct(req.settings.map(e => e.name));
             const values = Object.fromEntries(req.settings.map(e => [e.name, e.value]));
-            return s.experiment("tune_parameters", p, async (parent, sample) => {
-              await sample(backend.configure(parent, values, files));
-            }, signal);
+            return s.experiment(
+                "tune_parameters",
+                {...p, target: files ? {scope: "file", files} : undefined}, async (parent, sample) => {
+                  await sample(backend.configure(parent, values, files));
+                }, signal);
           }
           const {axes, configure} = await parameterSearch(s, backend, req.space, files, p.parent);
-          return automaticTrial(s, "tune_parameters", p, req, axes, configure, signal);
+          const groups = req.space.map(d => d.files ?? files);
+          const target = groups.every(group => group !== undefined) ?
+              {scope: "file" as const, files: [...new Set(groups.flat())]} :
+              undefined;
+          return automaticTrial(s, "tune_parameters", {...p, target}, req, axes, configure, signal);
         }),
     tool(
         "tune_pass_order",
@@ -284,10 +290,11 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           if (req.mode === "patch") {
             const [file] = await s.analysis.projectFiles([req.target.file]);
             return s.experiment(
-                "tune_pass_order", p,
+                "tune_pass_order", {...p, target: {...req.target, file}},
                 {scope: {functionTarget: {file, symbol: req.target.symbol}}, diff: req.diff}, signal);
           }
           const files = req.target?.scope === "file" && await s.analysis.projectFiles(req.target.files);
+          const proposal = {...p, target: req.target};
           function assign(parent: Plan, pipeline: string): Plan {
             if (!files) return {...parent, pipeline};
             const overrides = Object.fromEntries(files.map(file => [file, pipeline]));
@@ -295,13 +302,14 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           }
           if (req.mode === "manual") {
             const pipeline = backend.pipeline(req.order);
-            return s.experiment("tune_pass_order", p, async (parent, sample) => {
+            return s.experiment("tune_pass_order", proposal, async (parent, sample) => {
               await sample(assign(parent, pipeline));
             }, signal);
           }
           backend.pipeline(req.stages);
           const space = pipelineSearch(backend, req.stages, req.reorderStages);
-          return automaticTrial(s, "tune_pass_order", p, req, space.axes,
+          return automaticTrial(
+              s, "tune_pass_order", proposal, req, space.axes,
               (parent, point) => assign(parent, space.key(point)), signal, space);
         }),
   ];

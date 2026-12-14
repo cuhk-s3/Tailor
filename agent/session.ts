@@ -15,6 +15,15 @@ export interface Options {
   context: string[];
 }
 export interface Experiment {
+  target?: {scope: "project"}|{
+    scope: "file";
+    files: string[]
+  }
+  |{
+    scope: "function";
+    file: string;
+    symbol: string
+  };
   parent?: string;
   evidence?: string[];
   feedback?: Feedback;
@@ -122,8 +131,12 @@ export class Session {
     for (const t of this.history) {
       const result = t.best ? `, best candidate/control ratio ${t.best.ratio}` : "";
       const parent = t.proposal.parent ?? "baseline";
-      lines.push(`- ${t.id} ${t.method} (parent ${parent}), ${t.status}, ${t.samples} samples${
-          result}. ${t.proposal.rationale}`);
+      const target = t.proposal.target;
+      const scope = target?.scope === "function" ? `function ${target.file} / ${target.symbol}` :
+          target?.scope === "file" ? `files ${target.files.join(", ")}` :
+                                     "project";
+      lines.push(`- ${t.id} ${t.method} (${scope}, parent ${parent}), ${t.status}, ${
+          t.samples} samples${result}. ${t.proposal.rationale}`);
     }
     if (validation)
       lines.push(

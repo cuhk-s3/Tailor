@@ -96,3 +96,39 @@ test("join actual pass decisions with final codegen, paired measurements and ext
           .metrics,
       {});
 });
+
+test("discover functions by build and objective while retaining ambiguous name matches", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "compiler-functions-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const pool = new SharedAnalysis(root, root, {
+    units: async () => ["first", "second"].map(
+        id => ({id, source: "{project}/" + id + ".c", target: "host", cpu: "", features: []})),
+    symbols: async (_dir, unit) => new Set(["local", unit.id]),
+    collect: async () => ({functions: [], artifacts: [], issues: []})
+  });
+  await pool.initialize([]);
+  const m = {baseline: 1, candidate: 1, ratio: 1, bundle: root, analysis: {control: root}};
+  await pool.register("baseline", m);
+  await pool.register("001.1", m);
+  const rows = [
+    {image: "lib", symbol: "external", value: 99}, {image: "app", symbol: "second", value: 8},
+    {image: "a.o", symbol: "local", value: 3}, {image: "b.o", symbol: "local", value: 2}
+  ];
+  await pool.registerProfile("baseline", {metric: "cpu-samples", source: ["bench"], rows});
+  await pool.registerProfile("001.1", {metric: "text-symbol-bytes", source: ["app"], rows: [rows[2]]});
+  const ranked = await pool.queryFunctions({});
+  assert.equal(ranked.profile?.samples, 112);
+  assert.deepEqual(ranked.items.map(r => r.symbol), ["second", "local", "local", "first"]);
+  const filtered = await pool.queryFunctions({file: "first.c", symbol: "local", limit: 1, offset: 1});
+  assert.equal(filtered.total, 2);
+  assert.equal(filtered.items[0].image, "b.o");
+  assert.deepEqual(filtered.items[0].matchingUnits.map(u => u.file), ["first.c", "second.c"]);
+  assert.equal(
+      (await pool.queryFunctions({profile: "001.1-profile"})).profile?.metric, "text-symbol-bytes");
+  await assert.rejects(
+      pool.queryFunctions({build: "001.1", profile: "baseline-profile"}), /different measured build/);
+  await pool.register("002.1", m);
+  const unranked = await pool.queryFunctions({build: "002.1"});
+  assert.equal(unranked.profile, undefined);
+  assert.deepEqual(unranked.items.map(r => r.value), [undefined, undefined, undefined]);
+});

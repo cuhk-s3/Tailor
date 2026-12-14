@@ -75,8 +75,8 @@ interface Entry {
   path: string;
   paired?: string
 }
-function page<T>(items: T[], offset = 0) {
-  return {total: items.length, items: items.slice(offset, offset + 50)};
+function page<T>(items: T[], offset = 0, limit = 50) {
+  return {total: items.length, items: items.slice(offset, offset + limit)};
 }
 export function deltas(current: FunctionEvidence[], prior: FunctionEvidence[]) {
   const previous = new Map(prior.map(f => [f.symbol, f]));
@@ -274,6 +274,74 @@ export class SharedAnalysis {
     if (!entry) throw new Error("Select a collected build report");
     return {directory: this.build(entry.build).directory, unit: entry.unit};
   }
+  private async unitSymbols(build: Build, unit: Unit, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const key = build.id + "/" + unit.id;
+    let names = this.symbols.get(key);
+    if (!names) {
+      const provider = this.provider!;
+      names = provider.symbols ?
+          await provider.symbols(build.directory, unit, signal) :
+          new Set((await provider.collect(build.directory, unit)).functions.map(f => f.symbol));
+      this.symbols.set(key, names);
+    }
+    return names;
+  }
+  async queryFunctions(
+      options: {
+        build?: string;
+        profile?: string;
+        file?: string;
+        symbol?: string;
+        offset?: number;
+        limit?: number
+      },
+      signal?: AbortSignal) {
+    const info = this.profileInfo();
+    const profile = options.profile ?
+        info.find(p => p.id === options.profile) :
+        info.findLast(p => !p.imported && p.build === (options.build ?? "baseline"));
+    if (options.profile && !profile) throw new Error("Unknown profile: " + options.profile);
+    const build =
+        this.build(options.build ?? (profile?.imported ? undefined : profile?.build) ?? "baseline");
+    if (profile && !profile.imported && profile.build !== build.id)
+      throw new Error("Profile belongs to a different measured build: " + profile.build);
+    const units = (await this.provider!.units(build.directory, this.project))
+                      .filter(u => u.source.startsWith("{project}/"));
+    const file = options.file?.replace(/^\{project\}\//, "");
+    if (file && !units.some(u => u.source === "{project}/" + file))
+      throw new Error("No captured project unit for " + file);
+    type Location = { unit: string; file: string };
+    const locations = new Map<string, Location[]>();
+    for (const unit of units) {
+      const location = {unit: unit.id, file: unit.source.slice("{project}/".length)};
+      for (const name of await this.unitSymbols(build, unit, signal)) {
+        if (options.symbol && name !== options.symbol) continue;
+        const list = locations.get(name);
+        if (list)
+          list.push(location);
+        else
+          locations.set(name, [location]);
+      }
+    }
+    // Keep all name matches visible even when the caller narrows discovery to one file.
+    if (file)
+      for (const [name, list] of locations)
+        if (!list.some(l => l.file === file)) locations.delete(name);
+    const rows: {symbol: string; matchingUnits: Location[]; image?: string; value?: number}[] = [];
+    const observed = new Set<string>();
+    if (profile)
+      for (const row of this.profiles.get(profile.id)!.profile.rows) {
+        const matchingUnits = locations.get(row.symbol);
+        if (matchingUnits) {
+          rows.push({...row, matchingUnits});
+          observed.add(row.symbol);
+        }
+      }
+    for (const symbol of Array.from(locations.keys()).sort())
+      if (!observed.has(symbol)) rows.push({symbol, matchingUnits: locations.get(symbol)!});
+    return {build: build.id, profile, ...page(rows, options.offset, options.limit ?? 10)};
+  }
   async lookup(symbol: string, offset = 0, signal?: AbortSignal) {
     const matches = [];
     for (const entry
@@ -299,11 +367,7 @@ export class SharedAnalysis {
           signal?.throwIfAborted();
           const key = b.id + "/" + unit.id;
           if (indexed.has(key)) continue;
-          let names = this.symbols.get(key);
-          if (!names) {
-            names = await this.provider.symbols(b.directory, unit, signal);
-            this.symbols.set(key, names);
-          }
+          const names = await this.unitSymbols(b, unit, signal);
           if (names.has(symbol)) matches.push({build: b.id, unit: unit.id, source: unit.source});
         }
       }

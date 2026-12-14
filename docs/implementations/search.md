@@ -60,4 +60,6 @@ The backend applies the parent diff and then the proposed change in a private Gi
 
 Use `change_optimization` with `region` set to `middle-end` or `back-end`. The chosen region admits changes to implementation, headers, pass registration and accompanying build or TableGen files under its listed roots. This level can add or remove files and change transformations, lowering or emitted code. Cross-region work composes through successive parent candidates.
 
+Both source tools accept an optional project-code target. A file target names measured translation units. A function target names one file and linkage symbol. The patch implements the matching guard. The session checks file membership and records the declared target in the experiment history. Inspect emitted code to verify the reach of the change.
+
 Both source tools measure the cumulative diff using a private compiler build. A tuning trial can inherit a source-modified parent. Its effective level remains the highest level reached in that lineage. A passing result establishes correctness on the frozen project checks. Review of the stated invariant and coverage of affected inputs matter most for changes to compiler implementation. [Compiler builds and measurement](session.md)

@@ -14,19 +14,46 @@ export function analysisTools(s: Session) {
   return [
     tool(
         "analysis_context",
-        "List measured builds, supplied inputs, profiles and shared reports. Select a profile ID for ranked symbol weights, optionally filtered by exact symbol. Select a build to list captured units or look up an exact function across collected reports and external inputs.",
+        "Query shared evidence. Overview lists builds, inputs, profiles and reports. Units lists a build's translation units. Functions ranks project linkage names by CPU samples or text bytes and returns matching files and unit IDs, followed by unweighted remark symbols. Profile returns raw symbol weights. Symbol looks up an exact linkage name across builds and inputs.",
         Type.Object({
+          query: Type.Optional(Type.Union([
+            Type.Literal("overview"), Type.Literal("units"), Type.Literal("functions"),
+            Type.Literal("profile"), Type.Literal("symbol")
+          ])),
           build: Type.Optional(text),
           profile: Type.Optional(text),
+          file: Type.Optional(text),
           symbol: Type.Optional(text),
-          offset: Type.Optional(Type.Integer({minimum: 0}))
+          offset: Type.Optional(Type.Integer({minimum: 0})),
+          limit: Type.Optional(Type.Integer({minimum: 1, maximum: 50}))
         }),
         async (p, signal) => {
-          if (p.profile && p.build) throw new Error("Select a build or a profile");
-          if (p.profile) return s.analysis.profileRows(p.profile, p.symbol, p.offset);
-          if (p.build && p.symbol) throw new Error("Select a build or a symbol");
-          return p.symbol ? s.analysis.lookup(p.symbol, p.offset, signal) :
-                            s.analysis.catalog(p.build, p.offset);
+          const query = p.query ??
+              (p.profile    ? "profile" :
+                   p.build  ? "units" :
+                   p.symbol ? "symbol" :
+                              "overview");
+          if (query === "functions") return s.analysis.queryFunctions(p, signal);
+          if (p.file || p.limit !== undefined)
+            throw new Error("File and limit require the functions query");
+          switch (query) {
+            case "overview":
+              if (p.build || p.profile || p.symbol) throw new Error("Overview accepts only an offset");
+              return s.analysis.catalog(undefined, p.offset);
+            case "units":
+              if (!p.build || p.profile || p.symbol)
+                throw new Error("Units requires a build ID and accepts only an offset filter");
+              return s.analysis.catalog(p.build, p.offset);
+            case "profile":
+              if (!p.profile || p.build)
+                throw new Error("Profile requires a profile ID and accepts symbol and offset filters");
+              return s.analysis.profileRows(p.profile, p.symbol, p.offset);
+            case "symbol":
+              if (!p.symbol || p.build || p.profile)
+                throw new Error(
+                    "Symbol requires an exact linkage name and accepts only an offset filter");
+              return s.analysis.lookup(p.symbol, p.offset, signal);
+          }
         }),
     tool(
         "update_shared_context",
