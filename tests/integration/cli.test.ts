@@ -134,8 +134,10 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
   assert.match(overview, /001 tune_parameters .*completed, 15 samples/);
   assert.match(overview, /## Profile baseline-profile \(cpu-samples\)/);
-  const profile = JSON.parse(await readFile(join(output, "baseline.profile.json"), "utf8"));
-  const candidateProfile = JSON.parse(await readFile(join(output, "001.3.profile.json"), "utf8"));
+  assert.deepEqual((await readdir(output)).filter(name => name.endsWith(".profile.json")), []);
+  const work = join(dir, "work");
+  const profile = JSON.parse(await readFile(join(work, "baseline.profile.json"), "utf8"));
+  const candidateProfile = JSON.parse(await readFile(join(work, "001.3.profile.json"), "utf8"));
   assert.equal(candidateProfile.metric, "cpu-samples");
   assert.equal(candidateProfile.build, "001.3");
   assert.equal(profile.metric, "cpu-samples");

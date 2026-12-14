@@ -385,11 +385,8 @@ export class Session {
         await cp(result.bundle, staging, {recursive: true});
         await save(join(staging, "result.json"), summary);
         await this.writeContext(summary);
-        await copyFile(join(this.options.work, "shared-context.md"), join(staging, "shared-context.md"));
-        for (const profile of this.analysis.profileInfo()) {
-          if (!profile.imported)
-            await copyFile(join(this.options.work, profile.path), join(staging, profile.path));
-        }
+        await copyFile(
+            join(this.options.work, "shared-context.md"), join(staging, "shared-context.md"));
         const history = structuredClone(this.history);
         for (const trial of history) {
           delete trial.proposal.evidence;

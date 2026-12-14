@@ -147,8 +147,8 @@ test("file tuning follows measured source paths through search, inheritance and 
   assert.deepEqual(
       pairs, new Set(decoder.values.flatMap(a => other.values.map(b => a[1] + "/" + b[1]))));
   assert.equal((await s.finish()).candidate, "003");
-  const exported = JSON.parse(await readFile(join(output, "002.1.profile.json"), "utf8"));
-  assert.equal(exported.build, "002.1");
+  const profile = JSON.parse(await readFile(join(s.options.work, "002.1.profile.json"), "utf8"));
+  assert.equal(profile.build, "002.1");
   assert.match(await readFile(join(output, "shared-context.md"), "utf8"), /002.1.control-profile/);
   const replay = join(dir, "replay");
   await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);
