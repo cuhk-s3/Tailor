@@ -42,6 +42,7 @@ test(
         tests: [["{build}/app"]],
         artifact: "{build}/app"
       };
+      const beforeBaseline = performance.now();
       assert.ok((await s.establish(recipe)).baseline > 0);
       const sizes = s.analysis.profileRows("baseline-profile", "main");
       if (process.platform === "linux") assert.ok(sizes.items[0].value > 0);
@@ -56,9 +57,11 @@ test(
       await command(
           [process.execPath, join(specialized, "run.ts"), "--work-dir", join(dir, "specialized")]);
       await command([join(dir, "specialized/build/app")]);
+      const explorationSeconds = (performance.now() - beforeBaseline) / 1000;
       await s.finish();
       const result = JSON.parse(await readFile(join(s.options.output, "result.json"), "utf8"));
       assert.equal(result.validation, "passed");
+      assert.ok(Number.isFinite(result.elapsedSeconds) && result.elapsedSeconds >= explorationSeconds);
       assert.ok(result.ratio <= 1);
       await command(
           [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(dir, "replay")]);

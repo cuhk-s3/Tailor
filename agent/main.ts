@@ -54,6 +54,7 @@ export async function launch(args: string[]) {
   const limit = v["max-experiments"] === undefined ? (maxUsd === undefined ? 5 : undefined) :
                                                      Number(v["max-experiments"]);
   const id = "session-" + randomUUID();
+  const startedAt = performance.now();
   const backend = await openLLVM(v["compiler-source"] ?? v["llvm-source"]);
   const s = await Session.create(
       {
@@ -65,7 +66,7 @@ export async function launch(args: string[]) {
         output: v.output ?? resolve(root, "outputs", id),
         context: v["shared-context"] ?? []
       },
-      backend);
+      backend, startedAt);
   console.error("Experiment directory:", s.options.work);
   if (maxUsd !== undefined) console.error("Model budget (USD):", maxUsd);
   if (limit !== undefined)

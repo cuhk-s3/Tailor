@@ -59,6 +59,7 @@ export class Session {
   get compiler(): Toolchain {
     return this.backend.compiler;
   }
+  private readonly startedAt: number;
   private setup?: Setup;
   private control?: Candidate;
   private best?: string;
@@ -69,7 +70,8 @@ export class Session {
   private contextNotes = "";
   private busy = false;
   finished = false;
-  private constructor(options: Options, backend: CustomizationBackend) {
+  private constructor(options: Options, backend: CustomizationBackend, startedAt: number) {
+    this.startedAt = startedAt;
     this.options = options;
     if (options.maxUsd !== undefined) this.budget = new ModelBudget(options.maxUsd);
     this.backend = backend;
@@ -79,7 +81,7 @@ export class Session {
       objective: options.objective
     });
   }
-  static async create(input: Options, backend: CustomizationBackend) {
+  static async create(input: Options, backend: CustomizationBackend, startedAt = performance.now()) {
     const project = await realpath(input.project), work = await canonical(resolve(input.work)),
           output = await canonical(resolve(input.output));
     if (!(await stat(project)).isDirectory() || contained(work, output) || contained(output, work))
@@ -96,7 +98,7 @@ export class Session {
     for (const [i, path] of input.context.entries())
       await copyFile(path, join(work, "inputs", i + "-" + basename(path)));
     await save(join(work, "candidates.json"), []);
-    const session = new Session({...input, project, work, output}, backend);
+    const session = new Session({...input, project, work, output}, backend, startedAt);
     await session.analysis.initialize(input.context);
     await session.writeContext();
     return session;
@@ -382,6 +384,7 @@ export class Session {
         backend: this.backend.name,
         candidate: id ?? null,
         experiments: this.history.filter(t => t.counted).length,
+        elapsedSeconds: (performance.now() - this.startedAt) / 1000,
         exposures: this.exposures.length ? this.exposures : undefined,
         budget: this.budget?.status(),
         level: id ? this.candidates.get(id)!.plan.level : "baseline",
