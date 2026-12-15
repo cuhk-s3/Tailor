@@ -33,10 +33,13 @@ export async function stage(setup: Setup, plan: Plan, dir: string) {
           },
           null, 2));
   await writeFile(join(dir, "compiler.diff"), patch);
-  for (const [src, dst] of [
-           ["build.ts", "run.ts"], ["driver.ts", "driver.ts"], ["process.ts", "process.ts"],
-           ["incremental.ts", "incremental.ts"], ["sandbox.ts", "sandbox.ts"]])
-    await copyFile(join(lib, src), join(dir, dst));
+  const frontend = setup.compiler.frontend?.kind;
+  const driver = frontend === "triton" ? "triton_driver.py" :
+      frontend === "rustc"             ? "rust.ts" :
+                                         "driver.ts";
+  for (const file of [driver, "process.ts", "incremental.ts", "sandbox.ts"])
+    await copyFile(join(lib, file), join(dir, file));
+  await copyFile(join(lib, "build.ts"), join(dir, "run.ts"));
 }
 
 export async function measure(

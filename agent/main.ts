@@ -8,7 +8,7 @@ import {randomUUID} from "node:crypto";
 import {createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode, SessionManager} from "@earendil-works/pi-coding-agent";
 import {Session} from "./session.ts";
 import {llvmDiagnostics} from "./tools/analysis.ts";
-import {openLLVM} from "./compiler/llvm/backend.ts";
+import {openLLVM, openRust, openTriton} from "./compiler/llvm/backend.ts";
 import {compilerTools} from "./tools/index.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -17,7 +17,10 @@ const help = `Tailor: build a customized compiler for a project
       --objective code-size|performance
   -n, --max-experiments N          required rounds (default: 5), or a ceiling with --max-usd
       --max-usd USD                stop model requests after a response reaches the budget (last call may exceed it)
-      --compiler-source DIR        LLVM checkout for baseline and patch builds (default: third_party/llvm-project)
+      --toolchain llvm|rustc|triton   compiler frontend (default: llvm)
+      --python FILE                Python environment with the pinned Triton distribution
+      --rustc FILE                 rustc binary matching third_party/rust
+      --compiler-source DIR        override the selected toolchain's LLVM source checkout
       --shared-context FILE        snapshot evidence into the session (repeatable)
       --work-dir DIR               new scratch directory
       --output DIR                 new compiler bundle directory
@@ -33,6 +36,9 @@ export async function launch(args: string[]) {
       objective: {type: "string", default: "code-size"},
       "max-experiments": {type: "string", short: "n"},
       "max-usd": {type: "string"},
+      toolchain: {type: "string", default: "llvm"},
+      rustc: {type: "string"},
+      python: {type: "string"},
       "compiler-source": {type: "string"},
       "llvm-source": {type: "string"},
       "shared-context": {type: "string", multiple: true},
@@ -55,7 +61,14 @@ export async function launch(args: string[]) {
                                                      Number(v["max-experiments"]);
   const id = "session-" + randomUUID();
   const startedAt = performance.now();
-  const backend = await openLLVM(v["compiler-source"] ?? v["llvm-source"]);
+  if (v.toolchain !== "llvm" && v.toolchain !== "rustc" && v.toolchain !== "triton")
+    throw new Error("Expected --toolchain llvm, rustc or triton");
+  if (v.rustc && v.toolchain !== "rustc") throw new Error("--rustc requires --toolchain rustc");
+  if (v.python && v.toolchain !== "triton") throw new Error("--python requires --toolchain triton");
+  const source = v["compiler-source"] ?? v["llvm-source"];
+  const backend = v.toolchain === "triton" ? await openTriton(source, v.python ?? "python3") :
+      v.toolchain === "rustc"              ? await openRust(source, v.rustc) :
+                                             await openLLVM(source);
   const s = await Session.create(
       {
         project: v.project ?? ".",
@@ -72,7 +85,7 @@ export async function launch(args: string[]) {
   if (limit !== undefined)
     console.error(
         maxUsd === undefined ? "Required experiment rounds:" : "Maximum experiment rounds:", limit);
-  const tools = [...compilerTools(s), llvmDiagnostics(s)];
+  const tools = [...compilerTools(s), ...(backend.compiler.frontend ? [] : [llvmDiagnostics(s)])];
   const services = await createAgentSessionServices({
     cwd: s.options.work,
     resourceLoaderOptions: {
@@ -133,7 +146,8 @@ export async function launch(args: string[]) {
     agentDir: services.agentDir,
     sessionManager: SessionManager.create(s.options.work, resolve(s.options.work, "trajectory"))
   });
-  const task = taskPrompt(s.options.project, s.options.objective, s.remaining, maxUsd);
+  const task = taskPrompt(
+      s.options.project, s.options.objective, s.remaining, maxUsd, backend.compiler.frontend?.kind);
   const prompt = async () => {
     try {
       await runtime.session.prompt(task);

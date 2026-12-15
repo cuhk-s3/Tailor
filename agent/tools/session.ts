@@ -19,7 +19,7 @@ export function sessionTools(s: Session) {
         p => s.inspect(p.area, p.path, p.offset)),
     tool(
         "baseline",
-        "Freeze a build and correctness recipe. Commands are argv arrays executed in the project. Use {compiler} for C or {cxx} for C++, {project}. Build into {build}; the compiler wrapper supplies optimization flags. In tests/workloads {build} is the built project directory. Supply artifact for size or benchmark argv for performance.",
+        "Freeze a build and correctness recipe. Commands are argv arrays executed in the project. Use {compiler} for the selected frontend, {cxx} for C++, {cargo} for pinned Cargo and {project} for the source directory. Build into {build}; the compiler wrapper supplies optimization flags. In tests/workloads {build} is the built project directory. Supply artifact for size or benchmark argv for performance.",
         Type.Object({
           build: commands,
           tests: commands,

@@ -33,8 +33,16 @@ Name a measured parent to extend a candidate. Source diffs are incremental again
 
 Inspect failed builds and correctness checks. Compare passing candidates with the measured control. Follow the task's stopping condition for independent validation. Report the selected intervention level, validation coverage and measured result.`;
 
+const frontendRecipes = {
+  rustc:
+      "Use pinned Cargo {cargo} with RUSTC={compiler}, --frozen, --release and --target-dir {build}. File settings select captured crate roots. An explicit pass pipeline uses rustc's -Cpasses. Use analysis_context with query=\"functions\" to match profile weights to crate units by linkage name. Use analyze_unit for the LLVM remarks captured during that build.",
+  triton:
+      "Use {compiler} with a project Python source, --kernel, --arch, --signature and -o. Supply compile-time constants with --constants and fixed CUDA options with --options. Measure the emitted cubin under {build}. A file setting selects kernels from that source. The unit directory retains LLVM IR, remarks and PTX."
+};
+
 export function taskPrompt(
-    project: string, objective: Objective, remaining: number|null, maxUsd?: number) {
+    project: string, objective: Objective, remaining: number|null, maxUsd?: number,
+    frontend?: keyof typeof frontendRecipes) {
   const budget = maxUsd === undefined ?
       `Complete exactly ${remaining} experiment rounds, then call finish.` :
       `Continue exploring until model spending reaches USD ${maxUsd}.${
@@ -43,5 +51,6 @@ export function taskPrompt(
               ` The session also stops after ${
                   remaining} counted rounds.`} Use run_status to check spending. When gains diminish, investigate a different evidence-backed hypothesis. The session validates and delivers automatically at the limit.`;
   return `Optimize ${project} for ${objective}. Explore complementary compiler mechanisms. ${
-      budget} Consult analysis_context for supplied evidence, measured builds and cross-stage feedback.`;
+             budget} Consult analysis_context for supplied evidence, measured builds and cross-stage feedback.` +
+      (frontend ? "\n" + frontendRecipes[frontend] : "");
 }

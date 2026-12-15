@@ -1,11 +1,14 @@
 // This module is also the published run.ts. All imported modules ship beside it.
-import {access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
-import {compileLLVM, incrementalCompiler, llvmTargets} from "./incremental.ts";
+import {access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from "node:fs/promises";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import type {ParameterSettings, Plan, Recipe, Toolchain} from "../customization.ts";
+
+import type {Frontend, ParameterSettings, Plan, Recipe, Toolchain} from "../customization.ts";
+
+import {compileLLVM, incrementalCompiler, targetsFor} from "./incremental.ts";
 import {command} from "./process.ts";
+
 
 export interface Bundle {
   project: string;
@@ -19,15 +22,33 @@ export function quote(arg: string) {
 }
 export function argumentsFor(argv: string[], vars: Record<string, string>) {
   return argv.map(
-      arg =>
-          arg.replace(/\{(project|build|compiler|cxx)\}/g, (token, key: string) => vars[key] ?? token));
+      arg => arg.replace(
+          /\{(project|build|compiler|cxx|cargo)\}/g, (token, key: string) => vars[key] ?? token));
 }
 const configureLLVM = [
   "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_ENABLE_PROJECTS=clang",
   "-DLLVM_TARGETS_TO_BUILD=Native", "-DLLVM_PARALLEL_LINK_JOBS=1"
 ];
+function configuration(frontend?: Frontend) {
+  if (frontend?.kind === "triton")
+    return [
+      "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_TARGETS_TO_BUILD=NVPTX",
+      "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_PARALLEL_LINK_JOBS=1"
+    ];
+  return frontend ?
+      [
+        "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_LINK_LLVM_DYLIB=ON",
+        "-DLLVM_PARALLEL_LINK_JOBS=1", "-DLLVM_UNREACHABLE_OPTIMIZE=OFF", "-DLLVM_ENABLE_ASSERTIONS=OFF",
+        "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
+        "-DLLVM_TARGETS_TO_BUILD=AArch64;AMDGPU;ARM;BPF;Hexagon;LoongArch;MSP430;Mips;NVPTX;PowerPC;RISCV;Sparc;SystemZ;WebAssembly;X86",
+        "-DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=AVR;M68k;CSKY;Xtensa",
+        "-DLLVM_VERSION_SUFFIX=" + frontend.suffix
+      ] :
+      configureLLVM;
+}
 async function buildLLVM(
-    source: string, revision: string, work: string, environment: NodeJS.ProcessEnv, patchFile?: string) {
+    source: string, revision: string, work: string, environment: NodeJS.ProcessEnv, patchFile?: string,
+    frontend?: Frontend) {
   const src = join(work, "llvm-src"), out = join(work, "llvm-build");
   const objects = (await command([
                     "git", "-C", source, "rev-parse", "--path-format=absolute", "--git-path", "objects"
@@ -38,13 +59,13 @@ async function buildLLVM(
   await command(["git", "checkout", "--detach", revision], {cwd: src});
   if (patchFile) await command(["git", "apply", patchFile], {cwd: src});
   await command(
-      ["cmake", "-S", join(src, "llvm"), "-B", out, ...configureLLVM],
+      ["cmake", "-S", join(src, "llvm"), "-B", out, ...configuration(frontend)],
       {env: {...process.env, ...environment}, log: join(work, "llvm-configure.log")});
-  await compileLLVM(out, environment, join(work, "llvm-build.log"));
-  return join(out, "bin", "clang");
+  await compileLLVM(out, environment, join(work, "llvm-build.log"), targetsFor(frontend));
+  return join(out, "bin", frontend ? "opt" : "clang");
 }
 
-export async function discover(source: string, cache: string): Promise<Toolchain> {
+export async function discover(source: string, cache: string, frontend?: Frontend): Promise<Toolchain> {
   source = await realpath(source);
   await access(join(source, "llvm", "CMakeLists.txt"));
   const revision =
@@ -53,12 +74,13 @@ export async function discover(source: string, cache: string): Promise<Toolchain
       ["CFLAGS", "CXXFLAGS", "LDFLAGS", "SDKROOT"].map(key => [key, process.env[key] ?? ""]));
   for (const [key, fallback] of [["CC", "cc"], ["CXX", "c++"]])
     environment[key] = process.env[key] || (await command(["which", fallback])).out.trim();
-  const key =
-      createHash("sha256")
-          .update(JSON.stringify(
-              [revision, process.platform, process.arch, configureLLVM, llvmTargets, environment]))
-          .digest("hex");
-  const entry = join(cache, key), bin = join(entry, "llvm-build/bin/clang");
+  const key = createHash("sha256")
+                  .update(JSON.stringify([
+                    revision, process.platform, process.arch, configuration(frontend),
+                    targetsFor(frontend), environment
+                  ]))
+                  .digest("hex");
+  const entry = join(cache, key), bin = join(entry, "llvm-build/bin", frontend ? "opt" : "clang");
   await mkdir(cache, {recursive: true});
   try {
     await access(bin);
@@ -67,7 +89,7 @@ export async function discover(source: string, cache: string): Promise<Toolchain
     const work = await mkdtemp(join(cache, "build-"));
     console.error("Building baseline LLVM", revision, "in", work);
     try {
-      await buildLLVM(source, revision, work, environment);
+      await buildLLVM(source, revision, work, environment, undefined, frontend);
       // Publish only complete builds; CMake and the tools retain their original absolute paths.
       await symlink(work, entry, "dir");
     } catch (error) {
@@ -78,6 +100,7 @@ export async function discover(source: string, cache: string): Promise<Toolchain
   const executable = await realpath(bin);
   const version = (await command([executable, "--version"])).out.trim();
   return {
+    frontend,
     executable,
     version,
     revision,
@@ -93,7 +116,7 @@ async function prepare(c: Toolchain, dir: string, work: string, patch: string) {
   if (!patch.trim()) {
     try {
       if ((await command([c.executable, "--version"])).out.trim() !== c.version)
-        throw new Error("Clang version changed");
+        throw new Error("Recorded LLVM tool version changed");
       return c.executable;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !c.snapshot) throw error;
@@ -104,7 +127,7 @@ async function prepare(c: Toolchain, dir: string, work: string, patch: string) {
       c.snapshot && await access(c.snapshot).then(() => true, () => false) ? c.snapshot : c.source;
   return buildLLVM(
       source, c.revision, work, c.environment ?? {},
-      patch.trim() ? join(dir, "compiler.diff") : undefined);
+      patch.trim() ? join(dir, "compiler.diff") : undefined, c.frontend);
 }
 async function build(dir: string, work: string, preparedCompiler?: string, traceFiles: string[] = []) {
   const config: Bundle = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
@@ -115,7 +138,7 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
                           config.compiler, join(dir, "compiler.diff"), join(work, "llvm-incremental"),
                           join(work, "llvm-build.log")) :
                       undefined);
-  const clang = runtime ?? await prepare(config.compiler, dir, work, patch);
+  const llvmTool = runtime ?? await prepare(config.compiler, dir, work, patch);
   if (runtime) {
     // Keep captured compiler jobs and diagnostic replay anchored to this measured compiler.
     await symlink(dirname(dirname(runtime)), join(work, "llvm-build"), "dir");
@@ -136,9 +159,16 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
   const filePipelines =
       Object.fromEntries(Object.entries(config.plan.filePipelines ?? {})
                              .map(([file, pipeline]) => [resolve(project, file), pipeline]));
+  const frontend = config.compiler.frontend;
+  const rust = frontend?.kind === "rustc" ? frontend : undefined;
+  const rustDriver = rust && await import("./rust.ts");
+  const triton = frontend?.kind === "triton" ? frontend : undefined;
   await writeFile(driver, JSON.stringify({
-    clang,
-    opt: join(dirname(clang), "opt"),
+    ...(triton && {project, version: triton.version}),
+    ...(!frontend && {clang: llvmTool}),
+    ...(rust && rustDriver &&
+        {project, rustc: rust.rustc, library: rustDriver.rustLibrary(llvmTool, rust)}),
+    opt: join(dirname(llvmTool), "opt"),
     pipeline: config.plan.pipeline,
     defaults: config.plan.flags,
     flags: flagsFor(),
@@ -149,20 +179,37 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
     trace,
     analysis
   }));
-  for (const [name, language] of [["clang", "c"], ["clang++", "c++"]]) {
+
+  if (rust && rustDriver)
+    await rustDriver.verifyRustLibrary(rust.rustc, rustDriver.rustLibrary(llvmTool, rust));
+  const driverCommands: Record<string, string[]> = triton ?
+      {triton: [triton.python, join(dir, "triton_driver.py"), driver]} :
+      rust ? {rustc: [process.execPath, join(dir, "rust.ts"), driver]} :
+             {
+               clang: [process.execPath, join(dir, "driver.ts"), driver, "c"],
+               "clang++": [process.execPath, join(dir, "driver.ts"), driver, "c++"]
+             };
+  for (const [name, argv] of Object.entries(driverCommands)) {
     const file = join(work, name);
-    await writeFile(
-        file,
-        "#!/bin/sh\nexec " +
-            [process.execPath, join(dir, "driver.ts"), driver, language].map(quote).join(" ") +
-            " \"$@\"\n");
+    await writeFile(file, "#!/bin/sh\nexec " + argv.map(quote).join(" ") + " \"$@\"\n");
     await chmod(file, 0o755);
   }
-  const vars = {project, build, compiler: join(work, "clang"), cxx: join(work, "clang++")};
+  const vars = {
+    project,
+    build,
+    compiler: join(work, Object.keys(driverCommands)[0]),
+    ...(rust && {cargo: rust.cargo}),
+    cxx: join(work, "clang++")
+  };
   for (const [i, argv] of config.recipe.build.entries()) {
     await command(argumentsFor(argv, vars), {
       cwd: project,
-      env: {...process.env, ...(config.compiler.sysroot ? {SDKROOT: config.compiler.sysroot} : {})},
+      env: {
+        ...process.env,
+        ...(triton && {PYTHONDONTWRITEBYTECODE: "1", TRITON_CACHE_DIR: join(work, ".triton")}),
+        ...(rust && {RUSTC: vars.compiler, CARGO_NET_OFFLINE: "true", CARGO_TARGET_DIR: build}),
+        ...(config.compiler.sysroot ? {SDKROOT: config.compiler.sysroot} : {})
+      },
       timeout: 3_600_000,
       log: join(work, `build-${i}.log`)
     });
@@ -171,10 +218,17 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
   const entries = invocations.trimEnd().split("\n").map(line => JSON.parse(line));
   const applied = new Set(entries.map(entry => entry.tunedFile));
   for (const file of new Set([...Object.keys(fileFlags), ...Object.keys(filePipelines)]))
-    if (!applied.has(file)) throw new Error("No native object compiled with file settings for " + file);
+    if (!applied.has(file)) throw new Error("No compiler invocation applied file settings for " + file);
   const compiled =
       entries.some(entry => entry.input && (entry.tunedFile || entry.pipeline === config.plan.pipeline));
   if (!compiled) throw new Error("No native translation unit compiled by the selected driver");
+  if (triton && config.recipe.artifact) {
+    const artifact = resolve(project, argumentsFor([config.recipe.artifact], vars)[0]);
+    if (!entries.some(entry => entry.output === artifact))
+      throw new Error("Triton size requires a cubin produced by this variant's compiler");
+  }
+  if (rust && !entries.some(entry => entry.input?.startsWith(project + "/")))
+    throw new Error("No project crate compiled by the selected rustc");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [option, path, extra, value, ...rest] = process.argv.slice(2);

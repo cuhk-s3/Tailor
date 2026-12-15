@@ -76,3 +76,5 @@ ALWAYS:
 
 * Title ≤ 50 characters
 * Body explains intent and design impact
+
+Cargo and Triton AOT projects explicitly select a frontend. See [Rust](docs/implementations/rust.md) and [Triton](docs/implementations/triton.md) for compiler setup and scope.

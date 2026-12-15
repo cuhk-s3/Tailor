@@ -27,3 +27,5 @@ npm start -- -C third_party/zlib --objective code-size
 ```
 
 Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The validated compiler bundle and `result.json` are written to `outputs/<session-id>/`.
+
+The default toolchain is `llvm`. Use `--toolchain rustc` for Cargo projects or `--toolchain triton` for offline CUDA kernel compilation. [Rust setup](docs/implementations/rust.md) · [Triton setup](docs/implementations/triton.md)

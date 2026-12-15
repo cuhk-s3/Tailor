@@ -1,6 +1,14 @@
 import type {Profile} from "../profile.ts";
 import type {AnalysisProvider} from "../analysis.ts";
+export type Frontend = {
+  kind: "rustc"; rustc: string; cargo: string; library: string; suffix: string
+}|{
+  kind: "triton";
+  python: string;
+  version: string
+};
 export interface Toolchain {
+  frontend?: Frontend;
   executable: string;
   version: string;
   revision?: string;

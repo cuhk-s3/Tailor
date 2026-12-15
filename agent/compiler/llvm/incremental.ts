@@ -1,20 +1,28 @@
-import {access, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
+import {access, copyFile, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from "node:fs/promises";
 import {availableParallelism, totalmem} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import type {Toolchain} from "../customization.ts";
+
+import type {Frontend, Toolchain} from "../customization.ts";
+
 import {command} from "./process.ts";
 import {isolated} from "./sandbox.ts";
 
 export const llvmTargets =
     ["clang", "clang-resource-headers", "opt", "llc", "llvm-size", "llvm-nm", "llvm-objdump"];
 
-export async function compileLLVM(out: string, environment: NodeJS.ProcessEnv, log: string) {
+export function targetsFor(frontend?: Frontend) {
+  if (!frontend) return llvmTargets;
+  return [frontend.kind === "rustc" ? "LLVM" : "llc", "opt", "llvm-size", "llvm-nm", "llvm-objdump"];
+}
+
+export async function compileLLVM(
+    out: string, environment: NodeJS.ProcessEnv, log: string, targets = llvmTargets) {
   const jobs = process.env.CMAKE_BUILD_PARALLEL_LEVEL ??
       String(Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / (3 * 1024 ** 3)))));
   await command(
-      ["cmake", "--build", out, "--parallel", jobs, "--target", ...llvmTargets],
+      ["cmake", "--build", out, "--parallel", jobs, "--target", ...targets],
       {env: {...process.env, ...environment}, timeout: 7_200_000, log});
 }
 
@@ -45,7 +53,7 @@ async function worker(seed: string, revision: string, patch: string, output: str
   await rm(index.GIT_INDEX_FILE);
   await compileLLVM(
       out, JSON.parse(await readFile(join(output, "environment.json"), "utf8")),
-      join(output, "ninja.log"));
+      join(output, "ninja.log"), JSON.parse(await readFile(join(output, "targets.json"), "utf8")));
   const copy = (path: string) =>
       cp(join(out, path), join(output, path), {recursive: true, verbatimSymlinks: true});
   await copy("bin");
@@ -64,7 +72,7 @@ export async function incrementalCompiler(
   const seed = dirname(c.snapshot);
   if (!await exists(join(seed, "llvm-build/build.ninja"))) return;
   const key = createHash("sha256").update(await readFile(patch)).digest("hex");
-  const runtime = join(workspace, key), clang = join(runtime, "bin", "clang");
+  const runtime = join(workspace, key), clang = join(runtime, "bin", c.frontend ? "opt" : "clang");
   if (await exists(clang)) {
     await writeFile(log, "Reused compiled LLVM patch " + key + "\n");
     return clang;
@@ -79,6 +87,7 @@ export async function incrementalCompiler(
     if (!await exists(state))
       await command(["cp", "-a", "--reflink=auto", seed, state], {signal, timeout: 600_000});
     const mounts = ["--bind", state, seed];
+    await writeFile(join(scratch, "targets.json"), JSON.stringify(targetsFor(c.frontend)));
     await writeFile(join(scratch, "environment.json"), JSON.stringify(c.environment ?? {}));
     try {
       await isolated(

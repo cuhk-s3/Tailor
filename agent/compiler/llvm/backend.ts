@@ -1,16 +1,20 @@
+import {access, mkdir, mkdtemp, readFile, realpath, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {dirname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+
+import {type CustomizationBackend, type Domain, type Frontend, IncompatibleParameters, type ParameterSettings, type Region, type Setup, type Toolchain, validateValue} from "../customization.ts";
+
+import {discover} from "./build.ts";
+import {measure} from "./evaluate.ts";
+import {parameterArgs, parseOptions} from "./options.ts";
+import {command, CommandError} from "./process.ts";
 import {collectProfile} from "./profile.ts";
 import {llvmAnalysis} from "./remarks.ts";
-import {mkdir, readFile} from "node:fs/promises";
+import {rustLibrary, rustLoader} from "./rust.ts";
 import {isolated} from "./sandbox.ts";
-import {dirname, join, resolve} from "node:path";
-import {command, CommandError} from "./process.ts";
-import {fileURLToPath} from "node:url";
-import {measure} from "./evaluate.ts";
-import {discover} from "./build.ts";
-import {type Toolchain, type CustomizationBackend, type Domain, type Setup, type ParameterSettings, type Region, IncompatibleParameters, validateValue} from "../customization.ts";
 import {scopedDiff} from "./source.ts";
 
-import {parseOptions, parameterArgs} from "./options.ts";
 const greedy = [
   "split-spill-mode", "greedy-regclass-priority-trumps-globalness",
   "regalloc-eviction-max-interference-cutoff", "enable-local-reassign"
@@ -61,19 +65,68 @@ const regions: Record < Region, string[] >= {
     "llvm/lib/CodeGen/", "llvm/lib/Target/", "llvm/include/llvm/CodeGen/", "llvm/include/llvm/Target/"
   ],
 };
+export async function openRust(source?: string, executable?: string) {
+  if (process.platform !== "linux" || process.arch !== "x64")
+    throw new Error("The Rust LLVM adapter requires the x86_64 Linux distribution");
+  const checkout = fileURLToPath(new URL("../../../third_party/rust", import.meta.url));
+  const rustc = await realpath(executable ?? (await command(["rustup", "which", "rustc"])).out.trim());
+  const version = (await command([rustc, "-vV"])).out;
+  const release = /^release: (.+)$/m.exec(version)?.[1];
+  const commit = /^commit-hash: (.+)$/m.exec(version)?.[1];
+  if (!release || !commit ||
+      commit !== (await command(["git", "-C", checkout, "rev-parse", "HEAD"])).out.trim())
+    throw new Error("Select the rustc distribution built from the pinned third_party/rust commit");
+  const llvm = /^LLVM version: (\d+\.\d+)/m.exec(version)?.[1];
+  if (!llvm) throw new Error("Missing rustc LLVM version");
+  const suffix = "-rust-" + release + "-stable", library = "libLLVM.so." + llvm + suffix;
+  const cargo = join(dirname(rustc), "cargo");
+  await access(cargo);
+  await access(join(dirname(dirname(rustc)), "lib", library));
+  return openLLVM(
+      source ?? join(checkout, "src/llvm-project"), undefined,
+      {kind: "rustc", rustc, cargo, library, suffix});
+}
+
+export async function openTriton(source: string|undefined, python: string) {
+  const checkout = fileURLToPath(new URL("../../../third_party/triton", import.meta.url));
+  const version = (await readFile(join(checkout, "python/triton/__init__.py"), "utf8"))
+                      .match(/^__version__ = '([^']+)'/m)
+                      ?.[1];
+  // Resolve through Python itself to preserve the virtual environment in the shebang.
+  const probe = await command(
+      [python, "-c", "import sys,triton; print(sys.executable, triton.__version__, sep='\\n')"]);
+  const [executable, installed] = probe.out.trim().split("\n");
+  if (!version || installed !== version)
+    throw new Error("Install the pinned Triton distribution " + version);
+  const revision = (await readFile(join(checkout, "cmake/llvm-hash.txt"), "utf8")).trim();
+  source ??= fileURLToPath(new URL("../../../.deps/triton/llvm-source", import.meta.url));
+  if ((await command(["git", "-C", source, "rev-parse", "HEAD"])).out.trim() !== revision)
+    throw new Error("Triton requires its pinned LLVM revision " + revision);
+  return openLLVM(source, undefined, {kind: "triton", python: executable, version});
+}
+
 export async function openLLVM(
     source = fileURLToPath(new URL("../../../third_party/llvm-project", import.meta.url)),
     cache = process.env.COMPILER_AGENT_LLVM_CACHE ??
-        fileURLToPath(new URL("../../../.deps/llvm", import.meta.url))) {
-  const compiler = await discover(source, resolve(cache));
-  const [driver, frontend, help, registry] = await Promise.all([
-    command([compiler.executable, "--help-hidden"], {captureLimit: Infinity}),
-    command([compiler.executable, "-cc1", "--help"], {captureLimit: Infinity}),
-    command(
-        [
-          compiler.executable, "-x", "c", "-c", "/dev/null", "-o", "/dev/null", "-mllvm", "--help-hidden"
-        ],
-        {captureLimit: Infinity}),
+        fileURLToPath(new URL("../../../.deps/llvm", import.meta.url)),
+    frontend?: Frontend) {
+  const compiler = await discover(source, resolve(cache), frontend);
+  const rust = frontend?.kind === "rustc" ? frontend : undefined;
+  if (rust) {
+    const library = rustLibrary(compiler.executable, rust);
+    await access(library);
+
+    const probe = await mkdtemp(join(tmpdir(), "tailor-rust-"));
+    try {
+      await command(
+          [rustLoader, "--preload", library, rust.rustc, "-o", join(probe, "probe"), "-"],
+          {input: "fn main() {}"});
+    } finally {
+      await rm(probe, {recursive: true, force: true});
+    }
+  }
+  const [parameters, registry] = await Promise.all([
+    optionCatalog(compiler),
     command([join(dirname(compiler.executable), "opt"), "--print-passes"]).catch(e => {
       if (e.code !== "ENOENT") throw e;
       return {out: ""};
@@ -94,24 +147,57 @@ export async function openLLVM(
       }
     }));
   }
-  const parameters = {
-    ...parseOptions("driver", driver.out + driver.err),
-    ...parseOptions("frontend", frontend.out + frontend.err),
-    ...parseOptions("llvm", help.out + help.err)
-  };
   const passes = Object.fromEntries(Object.entries(supportedPasses).map(
       ([scope, names]) => [scope, names.filter(name => registered.has(name))]));
   if (registered.has("instcombine<no-verify-fixpoint>"))
     passes.function.push("instcombine<no-verify-fixpoint>");
   return llvmBackend(compiler, parameters, passes);
 }
+function llvmHelp(compiler: Toolchain, tool: string) {
+  const frontend = compiler.frontend;
+  if (frontend?.kind === "triton") return [tool, "--help-hidden"];
+  if (frontend?.kind === "rustc")
+    return [
+      rustLoader, "--preload", rustLibrary(tool, frontend), frontend.rustc, "-Cllvm-args=--help-hidden",
+      "--crate-type=lib", "--emit=obj", "-o", "/dev/null", "-"
+    ];
+  return [tool, "-x", "c", "-c", "/dev/null", "-o", "/dev/null", "-mllvm", "--help-hidden"];
+}
+
+async function optionCatalog(compiler: Toolchain) {
+  const tool = compiler.executable;
+  const help = async (scope: "llvm"|"driver"|"frontend", args: string[]) => {
+    const {out, err} = await command(args, {captureLimit: Infinity});
+    return parseOptions(scope, out + err);
+  };
+  if (compiler.frontend?.kind === "triton") {
+    const [opt, llc] = await Promise.all([tool, join(dirname(tool), "llc")].map(
+        executable => help("llvm", [executable, "--help-hidden"])));
+    return Object.fromEntries(
+        Object.entries(opt).filter(([key, domain]) => llc[key]?.syntax === domain.syntax));
+  }
+  const catalogs = [help("llvm", llvmHelp(compiler, tool))];
+  if (!compiler.frontend)
+    catalogs.push(help("driver", [tool, "--help-hidden"]), help("frontend", [tool, "-cc1", "--help"]));
+  return Object.assign({}, ...await Promise.all(catalogs)) as Record<string, Domain>;
+}
+
 export function llvmBackend(
     compiler: Toolchain, parameters: Record<string, Domain> = {},
     passes = supportedPasses): CustomizationBackend {
   // The default check leaves a complete compiler even on hosts without incremental LLVM builds.
+  const rust = compiler.frontend?.kind === "rustc" ? compiler.frontend : undefined;
+  const tuningHeuristics = compiler.frontend?.kind === "triton" ? {
+    inlining: heuristics.inlining,
+    "ir-outlining-cost": heuristics["ir-outlining-cost"],
+    "target-cost": [
+      "llvm/include/llvm/CodeGen/BasicTTIImpl.h", "llvm/lib/Target/NVPTX/NVPTXTargetTransformInfo.cpp"
+    ]
+  } as Record<string, string[]>:
+                                                                  heuristics;
   const prepared = new WeakMap<Setup, Map<string, string>>();
   return {
-    name: "LLVM",
+    name: compiler.frontend ? compiler.frontend.kind + "/LLVM" : "LLVM",
     analysis: llvmAnalysis,
     collectProfile,
     compiler,
@@ -133,13 +219,13 @@ export function llvmBackend(
           signal);
       const plan = {...parent, patch, exposedParameters: {...parent.exposedParameters}};
       const result = await measure(setup, plan, directory, control, signal);
-      const clang = join(directory, "candidate/compile/llvm-build/bin/clang");
+      const clang =
+          join(directory, "candidate/compile/llvm-build/bin", compiler.frontend ? "opt" : "clang");
       const probe = join(directory, "option-probe");
       await mkdir(probe);
-      const args = [clang, "-x", "c", "-c", "/dev/null", "-o", "/dev/null"];
-      // Redirect the complete hidden help to a file: the process runner bounds captured output.
+      // Redirect complete hidden help to a file because the process transcript is bounded.
       const helpFile = join(directory, "options.log");
-      await isolated([...args, "-mllvm", "--help-hidden"], probe, probe, helpFile, signal);
+      await isolated(llvmHelp(compiler, clang), probe, probe, helpFile, signal);
       const catalog = parseOptions("llvm", await readFile(helpFile, "utf8"));
       const defaults: Record<string, number|boolean> = {};
       for (const {name, defaultValue} of exposure.options) {
@@ -164,12 +250,14 @@ export function llvmBackend(
       level: "baseline",
       parameters: {},
       patch: "",
-      flags: [objective === "code-size" ? "-Oz" : "-O3"]
+      flags: rust ? ["-Copt-level=" + (objective === "code-size" ? "z" : "3")] :
+                    [objective === "code-size" ? "-Oz" : "-O3"]
     }),
     parameters,
     passes,
-    heuristics,
-    heuristicFunctions,
+    heuristics: tuningHeuristics,
+    heuristicFunctions: Object.fromEntries(
+        Object.entries(heuristicFunctions).filter(([name]) => Object.hasOwn(tuningHeuristics, name))),
     regions,
     configure(parent, values, files) {
       if (!Object.keys(values).length) throw new Error("Supply at least one parameter");
@@ -225,12 +313,15 @@ export function llvmBackend(
           .join(",");
     },
     async change(parent, scope, delta, signal) {
-      if ("heuristic" in scope && !Object.hasOwn(heuristics, scope.heuristic))
+      if ("heuristic" in scope && !Object.hasOwn(tuningHeuristics, scope.heuristic))
         throw new Error("Unknown heuristic");
+      if ("functionTarget" in scope && rust)
+        throw new Error("Rust file overrides target crate roots; this driver does not capture per-function pass traces");
       const patch = await scopedDiff(compiler, parent.patch, delta, (path, addOrDelete) => {
         if ("functionTarget" in scope)
           return !addOrDelete && path === "llvm/lib/Passes/PassBuilderPipelines.cpp";
-        if ("heuristic" in scope) return !addOrDelete && heuristics[scope.heuristic].includes(path);
+        if ("heuristic" in scope)
+          return !addOrDelete && tuningHeuristics[scope.heuristic].includes(path);
         return regions[scope.region].some(prefix => path.startsWith(prefix)) &&
             /(?:\.(?:cpp|c|h|hpp|inc|td|def)|\/CMakeLists\.txt)$/.test(path);
       }, signal, "heuristic" in scope ? heuristicFunctions[scope.heuristic] : undefined);

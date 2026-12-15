@@ -173,13 +173,25 @@ async function readAssembly(path: string): Promise<Report> {
     issues: functions.length ? [] : ["No Clang function boundaries found"]
   };
 }
+async function remarkFiles(directory: string, id: string, paths: string[]) {
+  const files = [];
+  const native = ["compile.yaml", "middle.yaml", "codegen.yaml"].filter(name => paths.includes(name));
+  const rust = paths.filter(name => /\.(opt|lto|codegen)\.opt\.yaml$/.test(name)).sort();
+  for (const name of [...native, ...rust]) {
+    files.push({
+      path: await evidenceFile(directory, join(id, name)),
+      backend: name === "codegen.yaml" || name.endsWith(".codegen.opt.yaml")
+    });
+  }
+  return files;
+}
+
 export const llvmAnalysis: AnalysisProvider = {
   units,
   async symbols(directory, unit, signal) {
-    const names = new Set<string>(), dir = join(directory, unit.id);
-    for (const name of await readdir(dir)) {
-      if (!["compile.yaml", "middle.yaml", "codegen.yaml"].includes(name)) continue;
-      const path = await evidenceFile(directory, join(unit.id, name));
+    const names = new Set<string>();
+    const paths = await readdir(join(directory, unit.id));
+    for (const {path} of await remarkFiles(directory, unit.id, paths)) {
       const reader = createReadStream(path, {signal}),
             lines = createInterface({input: reader, crlfDelay: Infinity});
       try {
@@ -201,14 +213,7 @@ export const llvmAnalysis: AnalysisProvider = {
   },
   async collect(directory, unit) {
     const paths = await readdir(join(directory, unit.id));
-    const files = [];
-    for (const name of ["compile.yaml", "middle.yaml", "codegen.yaml"]) {
-      if (paths.includes(name))
-        files.push({
-          path: await evidenceFile(directory, join(unit.id, name)),
-          backend: name === "codegen.yaml"
-        });
-    }
+    const files = await remarkFiles(directory, unit.id, paths);
     const report = await readRemarks(files);
     report.artifacts = [
       ...files.map(f => relative(directory, f.path)),
@@ -221,7 +226,7 @@ export const llvmAnalysis: AnalysisProvider = {
   async importFile(file) {
     if (/\.s$/i.test(file)) return readAssembly(file);
     if (!/\.opt\.ya?ml$/i.test(file)) return;
-    const report = await readRemarks([{path: file}]);
+    const report = await readRemarks([{path: file, backend: file.endsWith(".codegen.opt.yaml")}]);
     report.artifacts = ["inputs/" + basename(file)];
     return report;
   },
