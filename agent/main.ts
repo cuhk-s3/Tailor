@@ -12,7 +12,7 @@ import {openLLVM} from "./compiler/llvm/backend.ts";
 import {compilerTools} from "./tools/index.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const help = `CompilerAgent: build a customized compiler for a project
+const help = `Tailor: build a customized compiler for a project
   -C, --project DIR                project to compile (default: current directory)
       --objective code-size|performance
   -n, --max-experiments N          required rounds (default: 5), or a ceiling with --max-usd

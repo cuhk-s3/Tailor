@@ -1,5 +1,5 @@
 {
-  "name": "compiler-agent",
+  "name": "tailor",
   "private": true,
   "type": "module",
   "engines": {

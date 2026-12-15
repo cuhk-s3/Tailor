@@ -1,4 +1,4 @@
-# CompilerAgent
+# Tailor
 
 Project-specific compiler customization with the Pi TypeScript SDK. Register agent tools in `agent/tools/index.ts`. The session owns experimental state and acceptance decisions. Compiler-specific domains, source scopes and execution live in the backend. LLVM supplies the native C/C++ backend.
 
