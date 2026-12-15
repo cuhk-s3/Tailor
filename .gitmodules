@@ -10,3 +10,23 @@
 	path = third_party/zlib
 	url = https://github.com/madler/zlib.git
 	shallow = true
+[submodule "third_party/serde-json"]
+	path = third_party/serde-json
+	url = https://github.com/serde-rs/json.git
+	shallow = true
+[submodule "third_party/json-benchmark"]
+	path = third_party/json-benchmark
+	url = https://github.com/serde-rs/json-benchmark.git
+	shallow = true
+[submodule "third_party/rust"]
+	path = third_party/rust
+	url = https://github.com/rust-lang/rust.git
+	shallow = true
+[submodule "third_party/triton"]
+	path = third_party/triton
+	url = https://github.com/triton-lang/triton.git
+	shallow = true
+[submodule "third_party/liger-kernel"]
+	path = third_party/liger-kernel
+	url = https://github.com/linkedin/Liger-Kernel.git
+	shallow = true
