@@ -166,19 +166,23 @@ function llvmHelp(compiler: Toolchain, tool: string) {
 
 async function optionCatalog(compiler: Toolchain) {
   const tool = compiler.executable;
-  const help = async (scope: "llvm"|"driver"|"frontend", args: string[]) => {
+  const help = async (scope: "llvm"|"driver"|"frontend"|"llc", args: string[]) => {
     const {out, err} = await command(args, {captureLimit: Infinity});
     return parseOptions(scope, out + err);
   };
+  const llcHelp = [join(dirname(tool), "llc"), "--help-hidden"];
   if (compiler.frontend?.kind === "triton") {
-    const [opt, llc] = await Promise.all([tool, join(dirname(tool), "llc")].map(
-        executable => help("llvm", [executable, "--help-hidden"])));
-    return Object.fromEntries(
-        Object.entries(opt).filter(([key, domain]) => llc[key]?.syntax === domain.syntax));
+    const [opt, llc] = await Promise.all([help("llvm", [tool, "--help-hidden"]), help("llc", llcHelp)]);
+    const shared =
+        Object.entries(opt).filter(([key, domain]) => llc["llc:" + key]?.syntax === domain.syntax);
+    // The shared escape hatch forwards the same raw options to both stages.
+    return {...Object.fromEntries(shared), "llvm:argv": opt["llvm:argv"], ...llc};
   }
   const catalogs = [help("llvm", llvmHelp(compiler, tool))];
   if (!compiler.frontend)
-    catalogs.push(help("driver", [tool, "--help-hidden"]), help("frontend", [tool, "-cc1", "--help"]));
+    catalogs.push(
+        help("driver", [tool, "--help-hidden"]), help("frontend", [tool, "-cc1", "--help"]),
+        help("llc", llcHelp));
   return Object.assign({}, ...await Promise.all(catalogs)) as Record<string, Domain>;
 }
 

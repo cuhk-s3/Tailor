@@ -1,9 +1,9 @@
 // Clang remains responsible for option parsing, target selection and linking.
-import {appendFileSync, closeSync, openSync, copyFileSync, existsSync, statSync, writeFileSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
-import {createHash} from "node:crypto";
-import {tmpdir} from "node:os";
-import {join, resolve} from "node:path";
 import {spawnSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {appendFileSync, closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {dirname, join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 
 export interface Driver {
@@ -12,6 +12,8 @@ export interface Driver {
   trace: string;
   defaults?: string[];
   flags: string[];
+  llcFlags?: string[];
+  fileLlcFlags?: Record<string, string[]>;
   fileFlags?: Record<string, string[]>;
   filePipelines?: Record<string, string|null>;
   traceFiles?: string[];
@@ -49,6 +51,21 @@ export function irStages(job: string[], raw: string, optimized: string) {
   frontend.splice(2, 0, "-disable-llvm-passes");
   backend.splice(2, 0, "-disable-llvm-passes");
   return {frontend, backend, llvmOptions: job.flatMap((arg, i) => arg === "-mllvm" ? [job[i + 1]] : [])};
+}
+function codegenOptions(job: string[]) {
+  const optimization = job.find(arg => /^-O[0-3szg]$/.test(arg)) ?? "-O0";
+  const options = [/^-O[sz]$/.test(optimization) ? "-O2" : optimization === "-Og" ? "-O1" : optimization];
+  for (const [key, flag] of [
+           ["-triple", "-mtriple"], ["-mrelocation-model", "-relocation-model"], ["-target-cpu", "-mcpu"],
+           ["-target-abi", "-target-abi"], ["-mfloat-abi", "-float-abi"]]) {
+    const i = job.indexOf(key);
+    if (i >= 0) options.push(flag + "=" + job[i + 1]);
+  }
+  const model = job.find(arg => arg.startsWith("-mcmodel="));
+  if (model) options.push(model.replace("-mcmodel=", "-code-model="));
+  const features = job.flatMap((arg, i) => arg === "-target-feature" ? [job[i + 1]] : []);
+  if (features.length) options.push("-mattr=" + features.join(","));
+  return options;
 }
 function execute(argv: string[], trace?: string) {
   const stderr = trace ? openSync(trace, "w") : undefined;
@@ -113,11 +130,12 @@ function drive() {
       if (!job.includes("-cc1") || !job.includes("-emit-obj")) return;
       const source = resolve(job.at(-1)!);
       if (Object.hasOwn(config.fileFlags ?? {}, source) ||
-          Object.hasOwn(config.filePipelines ?? {}, source))
+          Object.hasOwn(config.filePipelines ?? {}, source) ||
+          Object.hasOwn(config.fileLlcFlags ?? {}, source))
         return source;
     });
     const scoped = tunedFiles.some(Boolean);
-    if (!scoped && !config.pipeline &&
+    if (!scoped && !config.pipeline && !config.llcFlags?.length &&
         (!config.analysis || device ||
          !commands.some(job => job.includes("-emit-obj") && job.includes("-cc1")))) {
       execute(argv);
@@ -159,6 +177,9 @@ function drive() {
           config.filePipelines[source] ?? undefined :
           config.pipeline;
       const passTrace = dir && config.traceFiles?.includes(source) ? join(dir, "passes.log") : undefined;
+      const llcFlags = config.fileLlcFlags?.[source] ?? config.llcFlags ?? [];
+      const llcOptions =
+          llcFlags.length ? [...codegenOptions(job), ...stages.llvmOptions, ...llcFlags] : undefined;
       if (pipeline) {
         execute(stages.frontend);
         execute(
@@ -168,12 +189,28 @@ function drive() {
               ...(dir ? ["-pass-remarks-output=" + join(dir, "middle.yaml")] : []), raw, "-o", optimized
             ],
             passTrace);
-        if (dir) copyFileSync(optimized, join(dir, "optimized.bc"));
+      } else if (llcOptions) {
+        // Clang emits its normally optimized module when no explicit opt pipeline was selected.
+        const frontend = [...stages.frontend];
+        frontend.splice(2, 1);
+        frontend[frontend.indexOf("-o") + 1] = optimized;
         if (dir)
-          record(stages.backend, join(dir, "codegen.yaml"));
+          record(frontend, join(dir, "middle.yaml"), passTrace);
         else
-          execute(stages.backend);
-      } else if (dir)
+          execute(frontend);
+      }
+      if (dir && (pipeline || llcOptions)) copyFileSync(optimized, join(dir, "optimized.bc"));
+      if (llcOptions) {
+        execute([
+          join(dirname(config.opt), "llc"), "-filetype=obj", ...llcOptions,
+          ...(dir ? ["-pass-remarks-output=" + join(dir, "codegen.yaml")] : []), optimized, "-o",
+          job[job.indexOf("-o") + 1]
+        ]);
+      } else if (pipeline && dir)
+        record(stages.backend, join(dir, "codegen.yaml"));
+      else if (pipeline)
+        execute(stages.backend);
+      else if (dir)
         record(job, join(dir, "compile.yaml"), passTrace);
       else
         execute(job);
@@ -192,10 +229,12 @@ function drive() {
           target: job[job.indexOf("-triple") + 1],
           cpu: job.includes("-target-cpu") ? job[job.indexOf("-target-cpu") + 1] : "",
           features: job.flatMap((a, i) => a === "-target-feature" ? [job[i + 1]] : []),
+          llcOptions,
           pipeline
         }));
       }
-      appendFileSync(config.trace, JSON.stringify({input: job.at(-1), pipeline, tunedFile}) + "\n");
+      appendFileSync(
+          config.trace, JSON.stringify({input: job.at(-1), pipeline, llcOptions, tunedFile}) + "\n");
     }
   } finally {
     rmSync(tmp, {recursive: true, force: true});

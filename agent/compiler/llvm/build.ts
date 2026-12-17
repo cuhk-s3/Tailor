@@ -148,14 +148,19 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
   const trace = join(work, "invocations.jsonl"), driver = join(work, "driver.json");
   const analysis = join(work, "analysis");
   await mkdir(analysis);
-  function flagsFor(local: ParameterSettings = {}) {
+  function flagsFor(local: ParameterSettings = {}, llc = false) {
     const global = Object.entries(config.plan.parameters).filter(([key]) => !Object.hasOwn(local, key));
-    return [...global, ...Object.entries(local)].flatMap(
-        ([key, value]) => Array.isArray(value) ? value : ["-mllvm", `-${key}=${value}`]);
+    return [...global, ...Object.entries(local)]
+        .filter(([key]) => key.startsWith("llc:") === llc)
+        .flatMap(([key, value]) => Array.isArray(value) ? value : ["-mllvm", `-${key}=${value}`]);
   }
   const fileFlags =
       Object.fromEntries(Object.entries(config.plan.fileParameters ?? {})
                              .map(([file, settings]) => [resolve(project, file), flagsFor(settings)]));
+  const fileLlcFlags = Object.fromEntries(
+      Object.entries(config.plan.fileParameters ?? {})
+          .filter(([, settings]) => Object.keys(settings).some(key => key.startsWith("llc:")))
+          .map(([file, settings]) => [resolve(project, file), flagsFor(settings, true)]));
   const filePipelines =
       Object.fromEntries(Object.entries(config.plan.filePipelines ?? {})
                              .map(([file, pipeline]) => [resolve(project, file), pipeline]));
@@ -172,6 +177,8 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
     pipeline: config.plan.pipeline,
     defaults: config.plan.flags,
     flags: flagsFor(),
+    llcFlags: flagsFor({}, true),
+    fileLlcFlags,
     fileFlags,
     filePipelines,
     traceFiles: [...Object.keys(config.plan.functionTargets ?? {}), ...traceFiles].map(

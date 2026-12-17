@@ -119,7 +119,47 @@ test(
       const catalog = JSON.parse(result.content[0].type === "text" ? result.content[0].text : "");
       assert.equal(Object.keys(catalog.parameters).length, 1);
       assert.ok(catalog.total > 1 && catalog.nextOffset === 1);
+      const both = await tool.execute(
+          "call", {query: "regalloc", limit: 2} as never, undefined, undefined, {} as never);
+      const page = JSON.parse(both.content[0].type === "text" ? both.content[0].text : "");
+      assert.deepEqual(Object.keys(page.parameters).sort(), ["llc:regalloc", "regalloc"]);
     });
+test("llc parameters reach only code generation and survive bundle delivery", async t => {
+  const project = await realpath(await mkdtemp(join(tmpdir(), "llc-options-")));
+  t.after(() => rm(project, {recursive: true, force: true}));
+  await writeFile(join(project, "main.c"), "int other(void); int main(void){return other()!=2;}");
+  await writeFile(join(project, "other.c"), "int other(void){return 2;}");
+  const help = await command(
+      [join(dirname(backend.compiler.executable), "llc"), "--help-hidden"], {captureLimit: Infinity});
+  const advertised = [...help.out.matchAll(/^\s+(-{1,2}[\w-]+)(?=[= <\[])/gm)].map(match => match[1]);
+  assert.ok(advertised.length > 0);
+  for (const flag of advertised) assert.ok(backend.parameters["llc:" + flag.replace(/^-+/, "")], flag);
+  const global = backend.configure(base, {"llc:O": 2, "llc:argv": ["-verify-machineinstrs"]});
+  const local = backend.configure(global, {"llc:O": 0, "llc:frame-pointer": "all"}, ["other.c"]);
+  const plan = {...local, filePipelines: {"other.c": "function(instcombine)"}};
+  const dir = join(project, "bundle"), work = join(project, "work");
+  await stage(
+      {
+        compiler: backend.compiler,
+        objective: "code-size",
+        project,
+        recipe: {build: [["{compiler}", "-fPIC", "main.c", "other.c", "-o", "{build}/app"]], tests: []}
+      },
+      plan, dir);
+  await command([process.execPath, join(dir, "run.ts"), "--work-dir", work]);
+  await command([join(work, "build/app")]);
+  const rows = (await readFile(join(work, "invocations.jsonl"), "utf8"))
+                   .trim()
+                   .split("\n")
+                   .map(line => JSON.parse(line));
+  for (const [name, level] of [["main.c", "2"], ["other.c", "0"]]) {
+    const flags =
+        rows.find(row => row.input === name || row.input === join(project, name)).llcOptions as string[];
+    assert.equal(flags[flags.indexOf("-O") + 1], level);
+    assert.ok(flags.includes("-verify-machineinstrs") && flags.includes("-relocation-model=pic"));
+    assert.equal(flags.includes("--frame-pointer=all"), name === "other.c");
+  }
+});
 test("both tuning targets support manual and delegated search without source edits", async () => {
   const plans: Plan[] = [];
   const registry = compilerTools({
@@ -219,6 +259,21 @@ test("both tuning targets support manual and delegated search without source edi
     assert.notDeepEqual(
         plan.parameters["inline-threshold"], plan.fileParameters!["a.c"]["inline-threshold"]);
   }
+  const mixed = plans.length;
+  await tuneParams({
+    mode: "automatic",
+    tuner: "grid",
+    space: [{name: "inline-threshold", values: [10, 20]}, {name: "llc:O", files: ["a.c"], values: [1, 2]}]
+  });
+  assert.deepEqual(
+      plans.slice(mixed).map(
+          plan => [plan.parameters["inline-threshold"], plan.fileParameters!["a.c"]["llc:O"]]),
+      [
+        [["-mllvm", "--inline-threshold=10"], ["-O", "1"]],
+        [["-mllvm", "--inline-threshold=20"], ["-O", "1"]],
+        [["-mllvm", "--inline-threshold=10"], ["-O", "2"]],
+        [["-mllvm", "--inline-threshold=20"], ["-O", "2"]]
+      ]);
   assert.ok(plans.every(p => p.patch === "inherited"));
   assert.throws(() => backend.pipeline([{scope: "module", passes: ["extract-blocks"]}]));
   assert.equal(effectiveLevel("optimization", "tune_parameters"), "optimization");

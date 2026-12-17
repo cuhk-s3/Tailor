@@ -252,7 +252,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
   return [
     tool(
         "tune_parameters",
-        "Default to automatic tuning. Combine as many relevant interacting parameters, flags and values as the hypothesis supports. Choose the values and ranges. Grid exhausts the space. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Reserve manual mode for an exact assignment strongly supported by evidence.",
+        "Default to automatic tuning. Use parameter keys from compiler_capabilities. Combine as many relevant interacting settings as the hypothesis supports, including settings from different compilation stages. Choose the values and ranges. Grid exhausts the space. Optuna samples up to your budget, with 10 startup trials before adaptive sampling. Reserve manual mode for an exact assignment strongly supported by evidence.",
         Type.Object({
           ...common,
           files: filesOption,

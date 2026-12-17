@@ -43,14 +43,14 @@ def main():
     kernel = getattr(module, args.kernel)
     unit = Path(mkdtemp(prefix="unit-", dir=cfg["analysis"]))
     backend, options, metadata, cpu, features = lower(kernel, args, unit)
-    pipeline, name = emit(cfg, source, args, unit, backend, options, metadata, cpu, features)
+    pipeline, name, llc_options = emit(cfg, source, args, unit, backend, options, metadata, cpu, features)
     explicit = cfg["filePipelines"].get(str(source), cfg.get("pipeline"))
     local = str(source) in cfg["fileFlags"] or str(source) in cfg["filePipelines"]
     info = dict(source=str(source), digest=hashlib.sha256(source.read_bytes()).hexdigest(),
-                target="nvptx64-nvidia-cuda", cpu=cpu, features=[features], pipeline=pipeline)
+                target="nvptx64-nvidia-cuda", cpu=cpu, features=[features], pipeline=pipeline, llcOptions=llc_options)
     (unit / "unit.json").write_text(json.dumps(info))
     with open(cfg["trace"], "a") as trace:
-        invocation = dict(input=str(source), kernel=name, output=str(args.output.resolve()))
+        invocation = dict(input=str(source), kernel=name, output=str(args.output.resolve()), llcOptions=llc_options)
         if explicit:
             invocation["pipeline"] = explicit
         if local:
@@ -104,9 +104,10 @@ def emit(cfg, source, args, unit, backend, options, metadata, cpu, features):
     else:
         subprocess.run(optimize, check=True)
     ptx = unit / "kernel.ptx"
-    subprocess.run([opt.with_name("llc"), *device, *flags, "-O3", "-nvptx-short-ptr",
-                    "-fp-contract=" + ("fast" if options.enable_fp_fusion else "off"),
-                    "-pass-remarks-output=" + str(unit / "codegen.yaml"), bitcode, "-o", ptx], check=True)
+    llc_flags = cfg.get("fileLlcFlags", {}).get(str(source), cfg.get("llcFlags", []))
+    llc_options = [*device, *flags, "-O3", "-nvptx-short-ptr",
+                   "-fp-contract=" + ("fast" if options.enable_fp_fusion else "off"), *llc_flags]
+    subprocess.run([opt.with_name("llc"), *llc_options, "-pass-remarks-output=" + str(unit / "codegen.yaml"), bitcode, "-o", ptx], check=True)
     # Match the pinned CUDA backend's PTX ISA header and ptxas optimization policy.
     ptx_version = get_ptx_version_from_options(options, args.arch)
     assembly = re.sub(r"^\.version \d+\.\d+", f".version {ptx_version // 10}.{ptx_version % 10}",
@@ -119,7 +120,7 @@ def emit(cfg, source, args, unit, backend, options, metadata, cpu, features):
     metadata.update(name=names[0], target=dict(backend="cuda", arch=args.arch, warp_size=32))
     args.output.write_bytes(backend.make_cubin(assembly, metadata, options, args.arch))
     args.output.with_suffix(".json").write_text(json.dumps(metadata, default=str))
-    return pipeline, names[0]
+    return pipeline, names[0], llc_options
 
 
 if __name__ == "__main__":

@@ -24,9 +24,10 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
       s.compiler.executable :
       await s.evidence(join(work, "llvm-build/bin/clang"));
   const captured = (name: string) => evidenceFile(directory, join(unit.id, name));
-  const {job, cwd} = JSON.parse(await readFile(await captured("unit.json"), "utf8")) as {
+  const {job, cwd, llcOptions} = JSON.parse(await readFile(await captured("unit.json"), "utf8")) as {
     job: string[];
-    cwd: string
+    cwd: string;
+    llcOptions?: string[]
   };
   const raw = join(root, "ir.bc"), stages = irStages(job, raw, "");
   if (!stages) throw new Error("Expected a native object job");
@@ -34,7 +35,7 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
   if (p.view === "assembly" || p.view === "symbols") {
     file = await captured("object.o");
     origin = "captured object";
-  } else if (unit.pipeline && p.view !== "inline-cost") {
+  } else if ((unit.pipeline || llcOptions) && p.view !== "inline-cost") {
     file = await captured("optimized.bc");
     origin = "captured optimized bitcode";
   } else {
@@ -49,7 +50,9 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
     file = raw;
     origin = p.view === "inline-cost" ? "frontend IR replay" : "optimized IR replay";
   }
-  const argv = analysisCommand(dirname(clang), file, p, stages.llvmOptions);
+  const argv = analysisCommand(
+      dirname(clang), file, p,
+      p.view === "mir-after-greedy" && llcOptions ? llcOptions : stages.llvmOptions);
   await isolated(argv, root, root, log, signal);
   const path = relative(s.options.work, log);
   return {report: p.report, origin, tool: argv[0], path, preview: await s.inspect("evidence", path)};
@@ -79,7 +82,7 @@ export function analysisCommand(
       break;
     case "mir-after-greedy":
       argv = [
-        "llc", ...llvmOptions.filter(option => !option.startsWith("-regalloc=")), "-regalloc=greedy",
+        "llc", ...llvmOptions.filter(option => !/^--?regalloc=/.test(option)), "-regalloc=greedy",
         "-stop-after=greedy", file, "-o", "-"
       ];
       break;

@@ -109,7 +109,7 @@ export function validateValue(domains: Record<string, Domain>, name: string, val
   const domain = domains[name];
   const valid = domain.kind === "argv" ? Array.isArray(value) :
       domain.kind === "switch"         ? typeof value === "boolean" :
-      domain.choices                   ? domain.choices.includes(String(value)) :
-                                         !Array.isArray(value) || domain.scope !== "llvm";
+      domain.choices ? domain.choices.includes(String(value)) :
+                       !Array.isArray(value) || (domain.scope !== "llvm" && domain.scope !== "llc");
   if (!valid) throw new Error("Value outside the domain of " + name);
 }
