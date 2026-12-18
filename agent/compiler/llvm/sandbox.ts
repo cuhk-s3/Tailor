@@ -1,11 +1,17 @@
 import {mkdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {join} from "node:path";
+
 import {command} from "./process.ts";
 
 export async function isolated(
     argv: string[], root: string, cwd: string, log: string, signal?: AbortSignal, timeout = 300_000,
     mounts: string[] = []) {
+  const sandbox = await sandboxed(argv, root, mounts);
+  return command(sandbox.argv, {cwd, env: sandbox.env, log, signal, timeout, group: true});
+}
+
+export async function sandboxed(argv: string[], root: string, mounts: string[] = []) {
   const tmp = join(root, ".tmp");
   await mkdir(tmp, {recursive: true});
   const env: NodeJS.ProcessEnv = {
@@ -29,10 +35,10 @@ export async function isolated(
     argv = ["/usr/bin/sandbox-exec", "-p", profile, ...argv];
   } else if (process.platform === "linux") {
     argv = [
-      "bwrap", "--die-with-parent", "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc",
-      "/proc", "--bind", root, root, ...mounts, "--", ...argv
+      "bwrap", "--die-with-parent", "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev",
+      "--proc", "/proc", "--bind", root, root, ...mounts, "--", ...argv
     ];
   } else
     throw new Error("Build isolation requires macOS or Linux with bubblewrap");
-  return command(argv, {cwd, env, log, signal, timeout, group: true});
+  return {argv, env};
 }

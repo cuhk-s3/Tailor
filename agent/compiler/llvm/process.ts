@@ -9,7 +9,7 @@ export interface Invocation {
   signal?: AbortSignal;
   timeout?: number;
   captureLimit?: number;
-  input?: string;
+  input?: string|Buffer;
   log?: string;
   group?: boolean;
 }
@@ -21,6 +21,12 @@ export class CommandError extends Error {
   }
 }
 export async function command(argv: string[], options: Invocation = {}) {
+  const {code, out, err} = await invoke(argv, options);
+  if (code !== 0)
+    throw new CommandError(`${argv[0]} exited ${code}: ${(err || out).slice(-2200)}`, code);
+  return {out, err};
+}
+export async function invoke(argv: string[], options: Invocation, stdout?: (data: Buffer) => void) {
   options.signal?.throwIfAborted();
   const log = options.log ? createWriteStream(options.log) : undefined;
   const flushed = log ? finished(log) : Promise.resolve();
@@ -37,9 +43,12 @@ export async function command(argv: string[], options: Invocation = {}) {
     child.stderr.pipe(log, {end: false});
   }
   // Keep full transcripts on disk and a bounded diagnostic tail in memory.
-  child.stdout.setEncoding("utf8").on("data", data => {
-    out = (out + data).slice(-(options.captureLimit ?? 2_000_000));
-  });
+  if (stdout)
+    child.stdout.on("data", stdout);
+  else
+    child.stdout.setEncoding("utf8").on("data", data => {
+      out = (out + data).slice(-(options.captureLimit ?? 2_000_000));
+    });
   child.stderr.setEncoding("utf8").on("data", data => {
     err = (err + data).slice(-(options.captureLimit ?? 2_000_000));
   });
@@ -66,9 +75,7 @@ export async function command(argv: string[], options: Invocation = {}) {
     const code = await exit;
     options.signal?.throwIfAborted();
     if (expired) throw new Error("Timed out: " + argv[0]);
-    if (code !== 0)
-      throw new CommandError(`${argv[0]} exited ${code}: ${(err || out).slice(-2200)}`, code);
-    return {out, err};
+    return {code, out, err};
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", kill);
