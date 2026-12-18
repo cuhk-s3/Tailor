@@ -33,7 +33,8 @@ export interface Recipe {
   build: string[][];
   tests: string[][];
   artifact?: string;
-  benchmark?: string[]
+  benchmark?: string[];
+  application?: string[]
 }
 export type Objective = "code-size"|"performance";
 export interface Setup {

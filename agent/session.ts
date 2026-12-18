@@ -222,6 +222,8 @@ export class Session {
   async establish(recipe: Recipe, signal?: AbortSignal) {
     return this.exclusive(async () => {
       if (this.control) throw new Error("Baseline already established");
+      if (recipe.application && this.compiler.frontend?.kind === "triton")
+        throw new Error("Application evaluation requires a CPU executable");
       const args = recipe.build.flat();
       if (!args.some(a => a.includes("{compiler}") || a.includes("{cxx}")) || !recipe.tests.length ||
           recipe.tests.some(t => !t.length) || recipe.build.some(b => !b.length))
@@ -364,21 +366,25 @@ export class Session {
               this.budget.status().remainingUsd} remains. Continue exploring a measured hypothesis.`);
         throw new Error(`Complete the remaining ${this.remaining} experiment(s) before calling finish`);
       }
-      const validate = (c: Candidate, control?: string) =>
-          mkdtemp(join(this.options.work, "validation-"))
-              .then(dir => this.backend.measure(this.setup!, c.plan, dir, control, signal));
-      let result: Measurement|undefined, id = this.best;
+      const setup = this.setup;
+      const validate = async (c: Candidate, control?: string) => {
+        const dir = await mkdtemp(join(this.options.work, "validation-"));
+        const result = await this.backend.measure(setup, c.plan, dir, control, signal);
+        return {directory: basename(dir), result};
+      };
+      let validation, id = this.best;
       if (id) {
         try {
-          result = await validate(this.candidates.get(id)!, this.control.result.bundle);
+          validation = await validate(this.candidates.get(id)!, this.control.result.bundle);
         } catch (e) {
           if (!(e instanceof Rejected)) throw e;
         }
       }
-      if (!result || result.ratio >= 1) {
+      if (!validation || validation.result.ratio >= 1) {
         id = undefined;
-        result = await validate(this.control);
+        validation = await validate(this.control);
       }
+      const {directory, result} = validation;
       const summary = {
         objective: this.options.objective,
         backend: this.backend.name,
@@ -391,6 +397,9 @@ export class Session {
         baseline: result.baseline,
         measured: result.candidate,
         ratio: result.ratio,
+        application: id && setup.recipe.application ?
+            {directory, command: setup.recipe.application} :
+            undefined,
         validation: "passed"
       };
       await this.analysis.register("validation", result);

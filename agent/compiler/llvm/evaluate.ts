@@ -1,4 +1,5 @@
 import {type Plan, type Setup, type Measurement, Rejected} from "../customization.ts";
+import {applicationPath} from "../application.ts";
 import {contained} from "../../paths.ts";
 import {copyFile, mkdir, readFile, realpath, writeFile} from "node:fs/promises";
 import {dirname, join, resolve} from "node:path";
@@ -84,6 +85,14 @@ export async function measure(
     await run(name, build, "build", 10_800_000);
     for (const [i, argv] of setup.recipe.tests.entries())
       await run(name, argumentsFor(argv, vars(name)), "test-" + i);
+    if (setup.recipe.application) {
+      try {
+        await applicationPath(vars(name).build, setup.recipe.application);
+      } catch (error) {
+        if (name === "candidate") throw new Rejected(String(error));
+        throw error;
+      }
+    }
     if (setup.objective === "code-size") {
       const invalid = (message: string) =>
           name === "candidate" ? new Rejected(message) : new Error(message);

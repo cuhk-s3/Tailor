@@ -230,7 +230,12 @@ test("a source patch competes with the unmodified compiler at its pinned commit"
 #if FIXTURE_POLICY == 0
 void padding(void) { ${"__asm__(\"nop\");".repeat(256)} }
 #endif
-int main(void) { return 0; }`);
+#include <stdio.h>
+int main(void) {
+  int c;
+  while ((c = getchar()) != EOF) putchar(c);
+  return 0;
+}`);
   const s = await Session.create(
       {
         project,
@@ -241,11 +246,15 @@ int main(void) { return 0; }`);
         context: []
       },
       backend);
-  await s.establish({
+  const recipe = {
     build: [["{compiler}", "app.c", "-o", "{build}/app"]],
     tests: [["{build}/app"]],
-    artifact: "{build}/app"
-  });
+    artifact: "{build}/app",
+    application: ["app", "fixed argument"]
+  };
+  await assert.rejects(s.establish({...recipe, application: ["../app"]}), /build-relative/);
+  await s.establish(recipe);
+  recipe.application[0] = "changed";
   const path = "llvm/lib/Analysis/InlineCost.cpp";
   const diff = `--- a/${path}
 +++ b/${path}
@@ -295,7 +304,14 @@ int main(void) { return 0; }`);
     }
   }
   assert.equal(s.remaining, 0);
-  assert.equal((await s.finish()).candidate, trial.id);
+  const summary = await s.finish();
+  assert.equal(summary.candidate, trial.id);
+  assert.deepEqual(summary.application?.command, ["app", "fixed argument"]);
+  assert.match(summary.application!.directory, /^validation-/);
+  for (const name of ["control", "candidate"]) {
+    const path = join(s.options.work, summary.application!.directory, name, "compile/build/app");
+    assert.equal((await command([path], {input: "round trip"})).out, "round trip");
+  }
   await command(
       [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(project, "replay")]);
   await command([join(project, "replay/build/app")]);

@@ -24,7 +24,12 @@ export function sessionTools(s: Session) {
           build: commands,
           tests: commands,
           artifact: Type.Optional(text),
-          benchmark: Type.Optional(argv)
+          benchmark: Type.Optional(argv),
+          application: Type.Optional(Type.Array(text, {
+            minItems: 1,
+            description:
+                "Deterministic CPU filter for independent evaluation. Give the executable relative to the build directory, without {build}/, followed by fixed arguments. It must read arbitrary bytes on stdin and write its result to stdout."
+          }))
         }),
         (p, signal) => s.establish(p, signal)),
     tool(
