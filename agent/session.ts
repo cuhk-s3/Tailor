@@ -5,6 +5,7 @@ import {basename, dirname, join, resolve} from "node:path";
 import {contained, canonical} from "./paths.ts";
 import {effectiveLevel, Rejected, type ParameterExposure, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
 export type {Recipe, Plan};
+const correctnessSeconds = 600;
 export interface Options {
   project: string;
   work: string;
@@ -229,6 +230,8 @@ export class Session {
       if (this.options.objective === "performance" ? !recipe.benchmark?.length :
                                                      !recipe.artifact?.startsWith("{build}/"))
         throw new Error("Objective requires a benchmark command or a built artifact");
+      if (recipe.stdin && !recipe.stdin[0]?.startsWith("{build}/"))
+        throw new Error("The stdin command must start with an executable under {build}/");
       const setup = {
         sessionWork: this.options.work,
         project: this.options.project,
@@ -355,6 +358,31 @@ export class Session {
       return {trial: row, remaining: this.remaining, best: this.best};
     });
   }
+  private async compare(
+      setup: Setup, id: string|undefined, directory: string, signal?: AbortSignal) {
+    if (!id) return {status: "skipped", reason: "No validated improvement"} as const;
+    if (!setup.recipe.stdin || !this.backend.checkCorrectness)
+      return {
+        status: "unsupported",
+        reason: setup.recipe.stdin ? "Unsupported backend" : "No stdin filter in recipe"
+      } as const;
+    console.error(`Comparing trial ${id} with the control for up to ${correctnessSeconds}s`);
+    const start = performance.now();
+    const check =
+        await this.backend.checkCorrectness(setup, directory, correctnessSeconds * 1000, signal);
+    signal?.throwIfAborted();
+    const report = {
+      method: "differential",
+      candidate: id,
+      directory: basename(directory),
+      budgetSeconds: correctnessSeconds,
+      elapsedSeconds: (performance.now() - start) / 1000,
+      ...check
+    };
+    console.error("Differential check:", check.status, check.cases, "cases", check.reason ?? "");
+    await save(join(directory, "correctness.json"), report);
+    return report;
+  }
   async finish(signal?: AbortSignal) {
     return this.exclusive(async () => {
       if (!this.setup || !this.control) throw new Error("Establish a baseline first");
@@ -364,27 +392,38 @@ export class Session {
               this.budget.status().remainingUsd} remains. Continue exploring a measured hypothesis.`);
         throw new Error(`Complete the remaining ${this.remaining} experiment(s) before calling finish`);
       }
-      const validate = (c: Candidate, control?: string) =>
-          mkdtemp(join(this.options.work, "validation-"))
-              .then(dir => this.backend.measure(this.setup!, c.plan, dir, control, signal));
-      let result: Measurement|undefined, id = this.best;
+      const setup = this.setup;
+      const validate = async (c: Candidate, control?: string) => {
+        const directory = await mkdtemp(join(this.options.work, "validation-"));
+        const result = await this.backend.measure(setup, c.plan, directory, control, signal);
+        return {directory, result};
+      };
+      let validation, id = this.best;
       if (id) {
         try {
-          result = await validate(this.candidates.get(id)!, this.control.result.bundle);
+          validation = await validate(this.candidates.get(id)!, this.control.result.bundle);
         } catch (e) {
           if (!(e instanceof Rejected)) throw e;
         }
       }
-      if (!result || result.ratio >= 1) {
+      if (!validation || validation.result.ratio >= 1) {
         id = undefined;
-        result = await validate(this.control);
+        validation = await validate(this.control);
       }
+      const elapsedSeconds = (performance.now() - this.startedAt) / 1000;
+      const correctness = await this.compare(setup, id, validation.directory, signal);
+      if (correctness.status === "failed" || correctness.status === "inconclusive") {
+        id = undefined;
+        validation = await validate(this.control);
+      }
+      const {result} = validation;
       const summary = {
         objective: this.options.objective,
         backend: this.backend.name,
         candidate: id ?? null,
         experiments: this.history.filter(t => t.counted).length,
-        elapsedSeconds: (performance.now() - this.startedAt) / 1000,
+        elapsedSeconds,
+        correctness,
         exposures: this.exposures.length ? this.exposures : undefined,
         budget: this.budget?.status(),
         level: id ? this.candidates.get(id)!.plan.level : "baseline",

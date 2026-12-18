@@ -28,4 +28,6 @@ npm start -- -C third_party/zlib --objective code-size
 
 Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The validated compiler bundle and `result.json` are written to `outputs/<session-id>/`.
 
+For deterministic CPU applications that process arbitrary bytes on stdin, Tailor can [compare the final builds](docs/implementations/session.md#differential-check) for up to 10 minutes outside the experiment timer. See `correctness` in `result.json` for the outcome.
+
 The default toolchain is `llvm`. Use `--toolchain rustc` for Cargo projects or `--toolchain triton` for offline CUDA kernel compilation. [Rust setup](docs/implementations/rust.md) · [Triton setup](docs/implementations/triton.md)

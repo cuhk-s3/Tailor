@@ -124,6 +124,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.ok(advertised.has("tune_pass_order"));
   assert.ok(advertised.has("analysis_context"));
   assert.ok(!advertised.has("query_functions"));
+  assert.match(initialInstructions, /stdin/);
   assert.match(initialInstructions, /request\.target\.symbol/);
   assert.doesNotMatch(
       initialInstructions,
@@ -188,6 +189,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       assert.deepEqual(result.budget, budget);
       assert.equal(result.experiments, name === "early" ? 1 : 0);
       assert.equal(result.validation, "passed");
+      if (!result.candidate) assert.equal(result.correctness.status, "skipped");
       assert.equal(budget.unpricedCalls, usage ? 0 : 1);
       assert.equal(budget.spentUsd, usage ? expectedTurns * 0.002 : 0);
       assert.equal(budget.stopReason, usage ? "USD limit reached" : "model cost unavailable");
