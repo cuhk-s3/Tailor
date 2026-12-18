@@ -21,10 +21,12 @@ Experiments can target the **project**, a **source file** or a **function**. Par
 Configure a model in Pi and install Node.js 22.19 or later, Git, CMake, Ninja, Python 3 and a C/C++ toolchain. Linux also requires bubblewrap. Run the following commands from the repository root to optimize zlib for code size.
 
 ```sh
-git submodule update --init third_party/llvm-project third_party/zlib
+git submodule update --init third_party/llvm-project third_party/bench/cpp/zlib
 npm ci
-npm start -- -C third_party/zlib --objective code-size
+npm start -- -C third_party/bench/cpp/zlib --objective code-size
 ```
+
+The [C and C++ benchmarks](third_party/bench/cpp) come from the [LLVM Opt Benchmark catalog](https://github.com/dtcxzyw/llvm-opt-benchmark-nightly/tree/a56b845ce5b8730ffa58edd051d8ecadd4d26373/repo). Tailor pins each project independently. Run `git submodule update --init third_party/bench` to fetch all benchmarks, or select a group such as `third_party/bench/cpp`.
 
 Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The validated compiler bundle and `result.json` are written to `outputs/<session-id>/`.
 

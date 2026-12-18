@@ -4,6 +4,8 @@ Project-specific compiler customization with the Pi TypeScript SDK. Register age
 
 Run `npm run check` and `npm test` after changes to the session or compiler driver. The integration tests require Clang, opt, llvm-size and the platform build sandbox.
 
+Keep compiler checkouts directly under `third_party/`. Pin benchmark projects as Git submodules under `third_party/bench/`, grouped by frontend in `cpp/` (C and C++), `rust/` or `triton/`.
+
 ## Documentation
 
 Project documentation belongs under `docs/`, which contains Markdown files only. Do not add module-level README files. The root README is an entry point that links to the owning documents.

@@ -1,22 +1,6 @@
-[submodule "third_party/cjson"]
-	path = third_party/cjson
-	url = https://github.com/DaveGamble/cJSON.git
-	shallow = true
 [submodule "third_party/llvm-project"]
 	path = third_party/llvm-project
 	url = https://github.com/llvm/llvm-project.git
-	shallow = true
-[submodule "third_party/zlib"]
-	path = third_party/zlib
-	url = https://github.com/madler/zlib.git
-	shallow = true
-[submodule "third_party/serde-json"]
-	path = third_party/serde-json
-	url = https://github.com/serde-rs/json.git
-	shallow = true
-[submodule "third_party/json-benchmark"]
-	path = third_party/json-benchmark
-	url = https://github.com/serde-rs/json-benchmark.git
 	shallow = true
 [submodule "third_party/rust"]
 	path = third_party/rust
@@ -26,7 +10,55 @@
 	path = third_party/triton
 	url = https://github.com/triton-lang/triton.git
 	shallow = true
+[submodule "third_party/bench/cpp/brotli"]
+	path = third_party/bench/cpp/brotli
+	url = https://github.com/google/brotli.git
+	shallow = true
+[submodule "third_party/cjson"]
+	path = third_party/bench/cpp/cjson
+	url = https://github.com/DaveGamble/cJSON.git
+	shallow = true
+[submodule "third_party/bench/cpp/flac"]
+	path = third_party/bench/cpp/flac
+	url = https://github.com/xiph/flac.git
+	shallow = true
+[submodule "third_party/bench/cpp/libdeflate"]
+	path = third_party/bench/cpp/libdeflate
+	url = https://github.com/ebiggers/libdeflate.git
+	shallow = true
+[submodule "third_party/bench/cpp/libjpeg-turbo"]
+	path = third_party/bench/cpp/libjpeg-turbo
+	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+	shallow = true
+[submodule "third_party/bench/cpp/lz4"]
+	path = third_party/bench/cpp/lz4
+	url = https://github.com/lz4/lz4.git
+	shallow = true
+[submodule "third_party/bench/cpp/simdjson"]
+	path = third_party/bench/cpp/simdjson
+	url = https://github.com/simdjson/simdjson.git
+	shallow = true
+[submodule "third_party/zlib"]
+	path = third_party/bench/cpp/zlib
+	url = https://github.com/madler/zlib.git
+	shallow = true
+[submodule "third_party/bench/cpp/zlib-ng"]
+	path = third_party/bench/cpp/zlib-ng
+	url = https://github.com/zlib-ng/zlib-ng.git
+	shallow = true
+[submodule "third_party/bench/cpp/zstd"]
+	path = third_party/bench/cpp/zstd
+	url = https://github.com/facebook/zstd.git
+	shallow = true
+[submodule "third_party/json-benchmark"]
+	path = third_party/bench/rust/json-benchmark
+	url = https://github.com/serde-rs/json-benchmark.git
+	shallow = true
+[submodule "third_party/serde-json"]
+	path = third_party/bench/rust/serde-json
+	url = https://github.com/serde-rs/json.git
+	shallow = true
 [submodule "third_party/liger-kernel"]
-	path = third_party/liger-kernel
+	path = third_party/bench/triton/liger-kernel
 	url = https://github.com/linkedin/Liger-Kernel.git
 	shallow = true
