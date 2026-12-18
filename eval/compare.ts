@@ -1,10 +1,10 @@
 import {createHash} from "node:crypto";
-import {mkdir, readFile, realpath, writeFile} from "node:fs/promises";
-import {join, resolve} from "node:path";
+import {mkdir, readFile, writeFile} from "node:fs/promises";
+import {join} from "node:path";
 
+import {applicationPath} from "../agent/compiler/application.ts";
 import {invoke} from "../agent/compiler/llvm/process.ts";
 import {sandboxed} from "../agent/compiler/llvm/sandbox.ts";
-import {contained} from "../agent/paths.ts";
 
 export interface Comparison {
   project: string;
@@ -35,14 +35,11 @@ function sample(index: number) {
 
 async function filter(test: Comparison, name: string, signal: AbortSignal) {
   const build = join(test.validation, name, "compile", "build");
-  const [binary, ...args] = test.command;
-  const path = resolve(build, binary);
-  if (!contained(build, await realpath(path)))
-    throw new Error("Expected the stdin executable in this variant's build");
+  const path = await applicationPath(build, test.command);
   // Only scratch space is writable. The final validation builds remain unchanged.
   const scratch = join(test.output, name);
   await mkdir(scratch, {recursive: true});
-  const {argv, env} = await sandboxed([path, ...args], scratch);
+  const {argv, env} = await sandboxed([path, ...test.command.slice(1)], scratch);
   return async (input: Buffer) => {
     const chunks: Buffer[] = [];
     let size = 0;

@@ -312,6 +312,15 @@ int main(void) {
     const path = join(s.options.work, summary.application!.directory, name, "compile/build/app");
     assert.equal((await command([path], {input: "round trip"})).out, "round trip");
   }
+  const inputs = join(project, "inputs");
+  await mkdir(inputs);
+  await writeFile(join(inputs, "one"), "hello");
+  await writeFile(join(inputs, "two"), "world");
+  const report = await command([
+    process.execPath, "eval/main.ts", s.options.output, "--work-dir", s.options.work, "--inputs",
+    inputs
+  ]);
+  assert.match(report.out, /^passed /);
   await command(
       [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(project, "replay")]);
   await command([join(project, "replay/build/app")]);

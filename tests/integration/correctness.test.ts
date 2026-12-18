@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test, {type TestContext} from "node:test";
 
-import {checkCorrectness} from "../../evaluation/compare.ts";
+import {checkCorrectness} from "../../eval/compare.ts";
 
 async function filters(t: TestContext, control: string, candidate = control) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "filters-")));
