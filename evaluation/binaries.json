@@ -1,0 +1,9 @@
+{
+  "zlib": [
+    ["minigzip", "-c"],
+    ["bin/minigzip", "-c"],
+    ["bin/minigzipstatic", "-c"],
+    ["test/minigzip", "-c"],
+    ["test/minigzipstatic", "-c"]
+  ]
+}

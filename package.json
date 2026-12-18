@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node agent/main.ts",
+    "evaluate": "node evaluation/main.ts",
     "check": "tsc --noEmit",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "node --test \"tests/unit/*.test.ts\"",
