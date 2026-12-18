@@ -41,7 +41,10 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       }
     ],
     ["collect_profile", {build: "001.3"}],
-    ["update_shared_context", {notes: "The inliner thresholds were compared in trial 001."}],
+    [
+      "update_shared_context",
+      {notes: "The entry point returns a constant. [[evidence:baseline-profile]]"}
+    ],
     ["finish", {}],
   ];
   let turn = 0;
@@ -137,8 +140,10 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.match(trace, /"matchingUnits":/);
   const overview = await readFile(join(output, "shared-context.md"), "utf8");
   assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
-  assert.match(overview, /001 tune_parameters .*completed, 15 samples/);
-  assert.match(overview, /## Profile baseline-profile \(cpu-samples\)/);
+  assert.equal(overview, "The entry point returns a constant. [[evidence:baseline-profile]]");
+  const evidence = JSON.parse(await readFile(join(output, "evidence.json"), "utf8"));
+  assert.equal(evidence.profiles[0].id, "baseline-profile");
+  assert.equal(evidence.profiles[0].metric, "cpu-samples");
   assert.deepEqual((await readdir(output)).filter(name => name.endsWith(".profile.json")), []);
   const work = join(dir, "work");
   const profile = JSON.parse(await readFile(join(work, "baseline.profile.json"), "utf8"));
@@ -147,8 +152,6 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.equal(candidateProfile.build, "001.3");
   assert.equal(profile.metric, "cpu-samples");
   assert.ok(profile.rows.length || profile.issue);
-  assert.match(overview, /Validated selection:/);
-  assert.match(overview, /## Agent notes\n\nThe inliner thresholds were compared in trial 001/);
   assert.ok(!advertised.has("bash"));
   const history = JSON.parse(await readFile(join(output, "candidates.json"), "utf8"));
   assert.equal(history.length, 1);

@@ -78,6 +78,14 @@ test("join actual pass decisions with final codegen, paired measurements and ext
   const followed = await pool.follow("001.1.control", feedback);
   assert.equal(followed.observed?.instructions, view.controlFunction!.metrics.instructions);
   assert.ok(followed.report);
+  const related = await pool.view(view.id, "kernel", 0, {compareTo: followed.report});
+  assert.equal(related.joint?.reference?.report, followed.report);
+  assert.equal(
+      related.joint?.functionMetrics.delta.instructions,
+      view.changes.items[0].metrics.instructions);
+  assert.equal(related.joint?.current.profiles.length, 0);
+  await assert.rejects(
+      pool.view(view.id, "kernel", 0, {compareTo: "input-0"}), /uniquely matching/);
   await assert.rejects(pool.checkFeedback({...feedback, symbol: "absent"}), /missing/);
   assert.throws(() => pool.validate(["invented"]));
   assert.equal((await pool.analyze("001.1", unit.id)).id, view.id);
@@ -88,6 +96,8 @@ test("join actual pass decisions with final codegen, paired measurements and ext
       "002.1", {analysis: {control, candidate}, ratio: 1, candidate: 1, baseline: 1, bundle: root});
   const ambiguous = await pool.analyze("002.1", unit.id);
   assert.equal(ambiguous.comparison, undefined);
+  await assert.rejects(
+      pool.view(view.id, "kernel", 0, {compareTo: followed.report}), /uniquely matching/);
   assert.ok(ambiguous.issues.some((v: string) => v.includes("unique paired")));
   assert.deepEqual(
       deltas(

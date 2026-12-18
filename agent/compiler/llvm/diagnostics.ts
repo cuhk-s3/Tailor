@@ -55,7 +55,18 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
       p.view === "mir-after-greedy" && llcOptions ? llcOptions : stages.llvmOptions);
   await isolated(argv, root, root, log, signal);
   const path = relative(s.options.work, log);
-  return {report: p.report, origin, tool: argv[0], path, preview: await s.inspect("evidence", path)};
+  const detail = {
+    report: p.report,
+    view: p.view,
+    tool: argv[0],
+    origin,
+    path,
+    replay: file === raw || p.view === "mir-after-greedy" || p.view === "instruction-cost",
+    symbol: p.view === "assembly" ? p.symbol : undefined,
+    costKind: p.view === "instruction-cost" ? p.costKind ?? "throughput" : undefined
+  };
+  const id = await s.analysis.registerDiagnostic(detail);
+  return {id, ...detail, preview: await s.inspect("evidence", path)};
 }
 export function analysisCommand(
     bin: string, file: string, p: Pick<Analysis, "view"|"symbol"|"costKind">,

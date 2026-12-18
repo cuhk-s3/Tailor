@@ -47,6 +47,15 @@ test(
       const sizes = s.analysis.profileRows("baseline-profile", "main");
       if (process.platform === "linux") assert.ok(sizes.items[0].value > 0);
       assert.equal(s.analysis.profileInfo()[0].metric, "text-symbol-bytes");
+      await s.updateContext("Repeated phrase. Repeated phrase.");
+      await assert.rejects(s.updateContext("ambiguous", "Repeated phrase."), /one exact passage/);
+      await assert.rejects(s.updateContext("missing", "not here"), /one exact passage/);
+      await s.updateContext("## Entry\nReturns a value. [[evidence:baseline-profile]]");
+      await s.updateContext("zero", "a value");
+      await assert.rejects(s.updateContext("[[evidence:unknown]]"), /Unknown shared evidence/);
+      assert.equal(
+          await readFile(join(dir, "work/shared-context.md"), "utf8"),
+          "## Entry\nReturns zero. [[evidence:baseline-profile]]");
       await assert.rejects(s.establish(recipe));
       assert.equal((await run("nonexistent-pass")).trial.status, "failed");
       const trial = (await run("function(mem2reg,instcombine),globaldce")).trial;
@@ -152,7 +161,9 @@ test("file tuning follows measured source paths through search, inheritance and 
   assert.equal((await s.finish()).candidate, "003");
   const profile = JSON.parse(await readFile(join(s.options.work, "002.1.profile.json"), "utf8"));
   assert.equal(profile.build, "002.1");
-  assert.match(await readFile(join(output, "shared-context.md"), "utf8"), /002.1.control-profile/);
+  assert.equal(await readFile(join(output, "shared-context.md"), "utf8"), "");
+  const evidence = JSON.parse(await readFile(join(output, "evidence.json"), "utf8"));
+  assert.ok(evidence.profiles.some((p: {id: string}) => p.id === "002.1.control-profile"));
   const replay = join(dir, "replay");
   await command([process.execPath, join(output, "run.ts"), "--work-dir", replay]);
   await command([join(replay, "build/app")]);
@@ -298,6 +309,10 @@ int main(void) {
     for (const [view, tool] of [["instruction-cost", "opt"], ["mir-after-greedy", "llc"]] as const) {
       const detail = await analyze(s, {report: report.id, view});
       assert.equal(detail.tool, join(bin, tool));
+      s.analysis.validate([detail.id]);
+      const record = s.analysis.manifest().diagnostics.find(d => d.id === detail.id);
+      assert.equal(record?.report, report.id);
+      assert.equal(record?.origin, detail.origin);
       assert.match(
           await readFile(join(s.options.work, detail.path), "utf8"),
           view === "instruction-cost" ? /cost of/ : /body:/);

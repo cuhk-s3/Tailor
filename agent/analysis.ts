@@ -1,3 +1,4 @@
+import {metricDelta, relateFunctions, type Selection} from "./relations.ts";
 import {parseProfile, type Profile} from "./profile.ts";
 import {createHash} from "node:crypto";
 import {mkdir, readFile, realpath, rename, writeFile} from "node:fs/promises";
@@ -61,6 +62,16 @@ interface Build {
   value: number;
   paired?: string
 }
+interface Diagnostic {
+  report: string;
+  view: string;
+  costKind?: string;
+  tool: string;
+  replay: boolean;
+  symbol?: string;
+  origin: string;
+  path: string
+}
 interface Snapshot {
   id: string;
   origin: string;
@@ -83,11 +94,11 @@ export function deltas(current: FunctionEvidence[], prior: FunctionEvidence[]) {
   const changes = current.map(f => {
     const old = previous.get(f.symbol);
     previous.delete(f.symbol);
-    const metrics: Record < string, number >= {};
-    if (old)
-      for (const [key, value] of Object.entries(f.metrics))
-        if (Object.hasOwn(old.metrics, key)) metrics[key] = value - old.metrics[key];
-    return {symbol: f.symbol, presence: old ? "both" : "candidate-only", metrics};
+    return {
+      symbol: f.symbol,
+      presence: old ? "both" : "candidate-only",
+      metrics: metricDelta(f, old)
+    };
   });
   return [
     ...changes,
@@ -100,6 +111,7 @@ export class SharedAnalysis {
   private readonly symbols = new Map<string, Set<string>>();
   private readonly reports = new Map<string, Entry>();
   private readonly inputs: Snapshot[] = [];
+  private readonly diagnostics = new Map<string, Diagnostic>();
   private readonly work: string;
   private readonly project: string;
   private readonly provider?: AnalysisProvider;
@@ -163,6 +175,7 @@ export class SharedAnalysis {
       profiles: this.profileInfo(),
       builds: [...this.builds.values()].map(
           ({directory, ...b}) => ({...b, directory: relative(this.work, directory)})),
+      diagnostics: Array.from(this.diagnostics, ([id, detail]) => ({id, ...detail})),
       reports: [...this.reports.values()]
     };
   }
@@ -204,9 +217,17 @@ export class SharedAnalysis {
     await add(id, m.analysis.candidate ?? m.analysis.control, m.candidate, paired);
     await this.flush();
   }
+  async registerDiagnostic(detail: Diagnostic) {
+    this.captured(detail.report);
+    const id = basename(dirname(detail.path));
+    this.diagnostics.set(id, detail);
+    await this.flush();
+    return id;
+  }
   validate(ids: string[] = []) {
     for (const id of ids)
-      if (!this.inputs.some(i => i.id === id) && !this.reports.has(id) && !this.profiles.has(id))
+      if (!this.inputs.some(i => i.id === id) && !this.reports.has(id) && !this.profiles.has(id) &&
+          !this.diagnostics.has(id))
         throw new Error("Unknown shared evidence: " + id);
   }
   async checkFeedback(f?: Feedback) {
@@ -216,16 +237,19 @@ export class SharedAnalysis {
     if (!view.function && !view.controlFunction)
       throw new Error("Feedback symbol is missing from the cited report");
   }
+  private async matchingUnit(build: string, unit: Unit) {
+    const b = this.build(build);
+    const matches = (await this.provider!.units(b.directory, this.project))
+                        .filter(candidate => sameUnit(candidate, unit));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
   async follow(build: string, f: Feedback): Promise<Followup> {
     const cited = this.reports.get(f.report);
     if (!cited) return {build, issue: "External input has no verified translation-unit identity"};
-    const b = this.build(build), p = this.provider!;
-    const matches = (await p.units(b.directory, this.project)).filter(u => sameUnit(u, cited.unit));
-    const origin = (await p.units(this.build(cited.build).directory, this.project))
-                       .filter(u => sameUnit(u, cited.unit));
-    if (matches.length !== 1 || origin.length !== 1)
+    const match = await this.matchingUnit(build, cited.unit);
+    if (!match || !(await this.matchingUnit(cited.build, cited.unit)))
       return {build, issue: "No unique translation unit matching cited evidence"};
-    const result = await this.analyze(build, matches[0].id, f.symbol);
+    const result = await this.analyze(build, match.id, f.symbol);
     return {
       build,
       report: result.id,
@@ -259,7 +283,8 @@ export class SharedAnalysis {
         conditions: m.conditions,
         inputs: page(m.inputs, offset),
         builds: page(m.builds, offset),
-        reports: page(m.reports, offset)
+        reports: page(m.reports, offset),
+        diagnostics: page(m.diagnostics, offset)
       };
     }
     const b = this.build(build);
@@ -373,7 +398,30 @@ export class SharedAnalysis {
       }
     return page(matches, offset);
   }
-  async view(id: string, symbol?: string, offset = 0) {
+  private describe(build: string, symbol: string, report?: string) {
+    const profiles = this.profileInfo()
+                         .filter(p => !p.imported && p.build === build)
+                         .map(p => ({
+                                id: p.id,
+                                metric: p.metric,
+                                samples: p.samples,
+                                issue: p.issue,
+                                imageMatches: this.profileRows(p.id, symbol)
+                              }));
+    const diagnostics = Array.from(this.diagnostics, ([id, d]) => ({id, ...d}))
+                            .filter(d => d.report === report && (!d.symbol || d.symbol === symbol));
+    return {build, report, objectiveValue: this.build(build).value, profiles, diagnostics};
+  }
+  private async reference(entry: Entry, id: string) {
+    const prior = this.reports.get(id);
+    if (!prior || !sameUnit(entry.unit, prior.unit) ||
+        !(await this.matchingUnit(entry.build, entry.unit)) ||
+        !(await this.matchingUnit(prior.build, prior.unit)))
+      throw new Error("Expected two measured reports with uniquely matching source and target");
+    const report: Report = JSON.parse(await readFile(join(this.work, prior.path), "utf8"));
+    return {prior, report};
+  }
+  async view(id: string, symbol?: string, offset = 0, options: Selection = {}) {
     const file = this.reports.get(id)?.path ?? this.inputs.find(i => i.id === id)?.report;
     if (!file) throw new Error("No structured report for " + id);
     const report = JSON.parse(await readFile(join(this.work, file), "utf8"));
@@ -381,6 +429,24 @@ export class SharedAnalysis {
     const row = symbol ? rows.find(f => f.symbol === symbol) : undefined;
     const controlRow: FunctionEvidence|undefined =
         symbol && report.controlFunctions?.find((f: FunctionEvidence) => f.symbol === symbol);
+    const entry = this.reports.get(id);
+    if ((options.compareTo || options.location || options.query) && (!symbol || !entry))
+      throw new Error("Select a measured report and symbol for joint analysis");
+    let joint;
+    if (symbol && entry) {
+      const other = options.compareTo ? await this.reference(entry, options.compareTo) : undefined;
+      const reference = other ? other.report.functions.find(f => f.symbol === symbol) : controlRow;
+      const paired = report.comparison;
+      joint = {
+        symbol,
+        current: this.describe(entry.build, symbol, id),
+        reference: other ? this.describe(other.prior.build, symbol, other.prior.id) :
+            paired       ? this.describe(paired.build, symbol) :
+                           undefined,
+        referenceIssues: other ? other.report.issues : paired?.issues,
+        ...relateFunctions(row, reference, options, offset)
+      };
+    }
     const detail = (r?: FunctionEvidence) => r && {
       symbol: r.symbol,
       metrics: r.metrics,
@@ -405,6 +471,7 @@ export class SharedAnalysis {
       issues: report.issues,
       comparison: report.comparison,
       relatedInputs,
+      joint,
       functions: symbol ? undefined :
                           page(
                               rows.map(f => ({
@@ -417,10 +484,12 @@ export class SharedAnalysis {
       function: detail(row),
       controlFunction: detail(controlRow),
       changes: report.changes &&
-          page(report.changes.filter((c: {symbol: string}) => !symbol || c.symbol === symbol), offset)
+          page(report.changes.filter((c: {symbol: string}) => !symbol || c.symbol === symbol),
+               offset)
     };
   }
-  async analyze(buildId: string, unitId: string, symbol?: string, offset = 0) {
+  async analyze(
+      buildId: string, unitId: string, symbol?: string, offset = 0, options: Selection = {}) {
     const build = this.build(buildId), provider = this.provider!;
     const units = await provider.units(build.directory, this.project);
     const unit = units.find(u => u.id === unitId);
@@ -464,6 +533,6 @@ export class SharedAnalysis {
       this.reports.set(id, {id, build: buildId, unit, path, paired: comparison?.build});
       await this.flush();
     }
-    return this.view(id, symbol, offset);
+    return this.view(id, symbol, offset, options);
   }
 }

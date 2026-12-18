@@ -1,6 +1,7 @@
 import {analyze} from "../compiler/llvm/diagnostics.ts";
 import {Type} from "typebox";
 import type {Session} from "../session.ts";
+import {searchParameters} from "./capabilities.ts";
 import {text, tool} from "./definition.ts";
 
 export function profileTool(s: Session) {
@@ -10,11 +11,55 @@ export function profileTool(s: Session) {
       Type.Object({build: text}), (p, signal) => s.collectProfile(p.build, signal));
 }
 
+const selection = {
+  symbol: Type.Optional(text),
+  offset: Type.Optional(Type.Integer({minimum: 0})),
+  compareTo: Type.Optional(Type.String({
+    minLength: 1,
+    description:
+        "Measured reference report ID for the same unit and symbol. Defaults to the paired control."
+  })),
+  location: Type.Optional(Type.String({
+    minLength: 1,
+    description: "Exact source location for joint remarks. Metrics remain function-wide."
+  })),
+  query: Type.Optional(Type.String({
+    minLength: 1,
+    description: "Find related remarks and compiler controls by free text, such as a pass name."
+  }))
+};
+
+type ReportView = Awaited<ReturnType<Session["analysis"]["view"]>>;
+
+function present(s: Session, view: ReportView, query?: string) {
+  // Joint pages already contain the remarks from both stages.
+  const compact = (f: ReportView["function"]) =>
+      f && {symbol: f.symbol, metrics: f.metrics, opcodes: f.opcodes};
+  const result = view.joint ?
+      {...view, function: compact(view.function), controlFunction: compact(view.controlFunction)} :
+      view;
+  if (!query?.trim()) return result;
+  const needle = query.toLowerCase().trim();
+  const matches = (key: string) => key.toLowerCase().includes(needle);
+  return {
+    ...result,
+    controls: {
+      ...searchParameters(s, query, 10),
+      passes:
+          Object.entries(s.backend.passes)
+              .flatMap(([scope, passes]) => passes.filter(matches).map(pass => ({scope, pass}))),
+      heuristics:
+          Object.fromEntries(Object.entries(s.backend.heuristics)
+                                 .filter(([name, files]) => matches(name) || files.some(matches)))
+    }
+  };
+}
+
 export function analysisTools(s: Session) {
   return [
     tool(
         "analysis_context",
-        "Query shared evidence. Overview lists builds, inputs, profiles and reports. Units lists a build's translation units. Functions ranks project linkage names by CPU samples or text bytes and returns matching files and unit IDs, followed by unweighted remark symbols. Profile returns raw symbol weights. Symbol looks up an exact linkage name across builds and inputs.",
+        "Query shared evidence. Overview lists builds, inputs, profiles, reports and diagnostics. Units lists a build's translation units. Functions ranks project linkage names by CPU samples or text bytes and returns matching files and unit IDs, followed by unweighted remark symbols. Profile returns raw symbol weights. Symbol looks up an exact linkage name across builds and inputs.",
         Type.Object({
           query: Type.Optional(Type.Union([
             Type.Literal("overview"), Type.Literal("units"), Type.Literal("functions"),
@@ -38,7 +83,8 @@ export function analysisTools(s: Session) {
             throw new Error("File and limit require the functions query");
           switch (query) {
             case "overview":
-              if (p.build || p.profile || p.symbol) throw new Error("Overview accepts only an offset");
+              if (p.build || p.profile || p.symbol)
+                throw new Error("Overview accepts only an offset");
               return s.analysis.catalog(undefined, p.offset);
             case "units":
               if (!p.build || p.profile || p.symbol)
@@ -57,36 +103,33 @@ export function analysisTools(s: Session) {
         }),
     tool(
         "update_shared_context",
-        "Replace the agent notes in the session's shared-context.md. Keep cumulative findings, evidence IDs, blockers and next steps. The session maintains measured results separately in the same file.",
-        Type.Object({notes: text}), p => s.updateContext(p.notes)),
+        "Write free-form Markdown about program semantics and cross-stage findings. Use [[evidence:ID]] for checked citations. Supply replace to edit one exact passage, otherwise notes replaces the document.",
+        Type.Object({notes: Type.String(), replace: Type.Optional(text)}),
+        p => s.updateContext(p.notes, p.replace)),
     tool(
         "analyze_unit",
-        "Aggregate optimization decisions and machine outcomes for one captured translation unit. Compare its paired control automatically. Select an exact symbol to see its remarks, costs and machine instruction mix.",
-        Type.Object({
-          build: text,
-          unit: text,
-          symbol: Type.Optional(text),
-          offset: Type.Optional(Type.Integer({minimum: 0}))
-        }),
-        p => s.analysis.analyze(p.build, p.unit, p.symbol, p.offset)),
+        "Collect a unit report. Select an exact symbol to relate middle-end and machine remarks, function metrics, diagnostics and profile evidence. compareTo, location and query require a symbol.",
+        Type.Object({build: text, unit: text, ...selection}),
+        async p =>
+            present(s, await s.analysis.analyze(p.build, p.unit, p.symbol, p.offset, p), p.query)),
     tool(
         "read_analysis",
-        "Read a saved report or imported optimization record by evidence ID. An exact symbol also finds matching supplied optimization records.",
-        Type.Object(
-            {id: text, symbol: Type.Optional(text), offset: Type.Optional(Type.Integer({minimum: 0}))}),
-        p => s.analysis.view(p.id, p.symbol, p.offset)),
+        "Read saved evidence. A measured report and symbol support the same joint analysis as analyze_unit. Use compareTo for a different measured reference and query to search both stages and available controls.",
+        Type.Object({id: text, ...selection}),
+        async p => present(s, await s.analysis.view(p.id, p.symbol, p.offset, p), p.query)),
   ];
 }
 
 export function llvmDiagnostics(s: Session) {
   return tool(
       "analysis_detail",
-      "Drill down from a collected unit report to its object disassembly, IR or diagnostic cost and allocation analyses. A symbol filter for disassembly uses object-file spelling.",
+      "Drill down from a collected unit report to its object disassembly, IR or diagnostic cost and allocation analyses. Returns a diagnostic evidence ID and origin. A symbol filter for disassembly uses object-file spelling.",
       Type.Object({
         report: text,
         view: Type.Union([
           Type.Literal("assembly"), Type.Literal("symbols"), Type.Literal("ir"),
-          Type.Literal("inline-cost"), Type.Literal("instruction-cost"), Type.Literal("mir-after-greedy")
+          Type.Literal("inline-cost"), Type.Literal("instruction-cost"),
+          Type.Literal("mir-after-greedy")
         ]),
         symbol: Type.Optional(text),
         costKind: Type.Optional(Type.Union([

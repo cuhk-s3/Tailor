@@ -1,6 +1,6 @@
 import {ModelBudget} from "./budget.ts";
 import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
-import {copyFile, cp, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
+import {copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
 import {basename, dirname, join, resolve} from "node:path";
 import {contained, canonical} from "./paths.ts";
 import {effectiveLevel, Rejected, type ParameterExposure, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
@@ -67,7 +67,6 @@ export class Session {
   private readonly history: Trial[] = [];
   private readonly exposures: {id: string; parent?: string; options: ParameterExposure["options"]}[] =
       [];
-  private contextNotes = "";
   private busy = false;
   finished = false;
   private constructor(options: Options, backend: CustomizationBackend, startedAt: number) {
@@ -100,60 +99,28 @@ export class Session {
     await save(join(work, "candidates.json"), []);
     const session = new Session({...input, project, work, output}, backend, startedAt);
     await session.analysis.initialize(input.context);
-    await session.writeContext();
+    await writeFile(join(work, "shared-context.md"), "");
     return session;
   }
-  private async writeContext(validation?: {candidate: string|null; ratio: number}) {
-    const lines = [
-      "# Shared experiment context", "", `- Project: ${this.options.project}`,
-      `- Objective: ${this.options.objective}`,
-      `- Compiler: ${this.compiler.revision ?? this.compiler.version}`,
-      `- Baseline: ${this.control?.result.baseline ?? "pending"}`,
-      `- Best measured trial: ${this.best ?? "baseline"}`,
-      `- Remaining rounds: ${this.remaining ?? "unlimited"}`
-    ];
-    for (const profile of this.analysis.profileInfo()) {
-      lines.push(
-          "", `## Profile ${profile.id} (${profile.metric})`, "",
-          `Source: ${JSON.stringify(profile.source)}`);
-      if (profile.samples !== undefined) lines.push(`Total CPU samples: ${profile.samples}`);
-      if (profile.issue) lines.push(`Collection issue: ${profile.issue}`);
-      if (profile.symbols) lines.push("");
-      for (const row of this.analysis.profileRows(profile.id).items.slice(0, 10)) {
-        const weight = profile.samples ?
-            `${row.value} samples (${(100 * row.value / profile.samples).toFixed(1)}%)` :
-            `${row.value} bytes`;
-        lines.push(`- ${weight}  ${row.image}  ${row.symbol}`);
-      }
-    }
-    lines.push("", "## Experiments", "");
-    for (const e of this.exposures)
-      lines.push(`- ${e.id} exposed ${e.options.map(o => o.name).join(", ")} (parent ${
-          e.parent ?? "baseline"}).`);
-    for (const t of this.history) {
-      const result = t.best ? `, best candidate/control ratio ${t.best.ratio}` : "";
-      const parent = t.proposal.parent ?? "baseline";
-      const target = t.proposal.target;
-      const scope = target?.scope === "function" ? `function ${target.file} / ${target.symbol}` :
-          target?.scope === "file" ? `files ${target.files.join(", ")}` :
-                                     "project";
-      lines.push(`- ${t.id} ${t.method} (${scope}, parent ${parent}), ${t.status}, ${
-          t.samples} samples${result}. ${t.proposal.rationale}`);
-    }
-    if (validation)
-      lines.push(
-          "", `Validated selection: ${validation.candidate ?? "baseline"} (ratio ${validation.ratio}).`);
-    if (this.contextNotes) lines.push("", "## Agent notes", "", this.contextNotes);
-    const file = join(this.options.work, "shared-context.md");
-    await writeFile(file + ".tmp", lines.join("\n") + "\n");
-    await rename(file + ".tmp", file);
-  }
-  async updateContext(notes: string) {
+  async updateContext(notes: string, replace?: string) {
     return this.exclusive(async () => {
-      if (!notes.trim()) throw new Error("Supply a shared context summary");
-      this.contextNotes = notes.trim();
-      await this.writeContext();
-      return {path: "shared-context.md"};
+      const path = "shared-context.md", file = join(this.options.work, path);
+      let next = notes;
+      if (replace !== undefined) {
+        const current = await readFile(file, "utf8");
+        const start = current.indexOf(replace);
+        if (!replace || start < 0 || start !== current.lastIndexOf(replace))
+          throw new Error(
+              "Expected one exact passage in shared-context.md. Read it again with inspect.");
+        next = current.slice(0, start) + notes + current.slice(start + replace.length);
+      }
+      // Only explicit citations refer to session evidence. Ordinary Markdown stays free-form.
+      const citations = [...new Set(
+          Array.from(next.matchAll(/\[\[evidence:([^\]\n]+)\]\]/g), match => match[1]))];
+      this.analysis.validate(citations);
+      await writeFile(file + ".tmp", next);
+      await rename(file + ".tmp", file);
+      return {path, citations};
     });
   }
   parameterDomains(parent?: string) {
@@ -184,7 +151,6 @@ export class Session {
       await this.analysis.register(id, candidate.result);
       this.exposures.push({id, parent: p.parent, options: p.options});
       this.candidates.set(id, candidate);
-      await this.writeContext();
       return {parent: id, options: p.options, measurement: candidate.result};
     });
   }
@@ -246,7 +212,6 @@ export class Session {
       if (this.backend.collectProfile) await this.profileBuild(setup, "baseline", signal);
       this.control = {plan, result};
       this.setup = setup;
-      await this.writeContext();
       return {...result, profiles: this.analysis.profileInfo()};
     });
   }
@@ -259,9 +224,7 @@ export class Session {
   async collectProfile(build: string, signal?: AbortSignal) {
     return this.exclusive(async () => {
       if (!this.setup) throw new Error("Establish a baseline before collecting a profile");
-      const result = await this.profileBuild(this.setup, build, signal);
-      await this.writeContext();
-      return result;
+      return this.profileBuild(this.setup, build, signal);
     });
   }
   async experiment(method: Method, p: Experiment, proposal: Strategy|{
@@ -306,7 +269,6 @@ export class Session {
       delete row.error;
       const dir = await mkdtemp(join(this.options.work, "trials", row.id, "attempt-"));
       await save(historyFile, this.history);
-      await this.writeContext();
       let winner: Candidate|undefined;
       const setup = this.setup, control = this.control;
       try {
@@ -337,7 +299,6 @@ export class Session {
             return undefined;
           } finally {
             await save(historyFile, this.history);
-            await this.writeContext();
           }
         }, dir);
         row.status = winner ? "completed" : "failed";
@@ -352,7 +313,6 @@ export class Session {
           this.best = row.id;
       }
       await save(historyFile, this.history);
-      await this.writeContext();
       signal?.throwIfAborted();
       return {trial: row, remaining: this.remaining, best: this.best};
     });
@@ -409,16 +369,12 @@ export class Session {
       try {
         await cp(result.bundle, staging, {recursive: true});
         await save(join(staging, "result.json"), summary);
-        await this.writeContext(summary);
         await copyFile(
             join(this.options.work, "shared-context.md"), join(staging, "shared-context.md"));
         const history = structuredClone(this.history);
-        for (const trial of history) {
-          delete trial.proposal.evidence;
-          delete trial.proposal.feedback;
-          delete trial.feedbackResults;
+        for (const trial of history)
           if (trial.best) delete trial.best.analysis;
-        }
+        await save(join(staging, "evidence.json"), this.analysis.manifest());
         await save(join(staging, "candidates.json"), history);
         if (await stat(output).then(() => true, e => e.code === "ENOENT" ? false : Promise.reject(e)))
           throw new Error("Output already exists");
