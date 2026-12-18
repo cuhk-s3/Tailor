@@ -33,16 +33,7 @@ export interface Recipe {
   build: string[][];
   tests: string[][];
   artifact?: string;
-  benchmark?: string[];
-  stdin?: string[]
-}
-export interface DifferentialResult {
-  status: "passed"|"failed"|"inconclusive";
-  cases: number;
-  seed: number;
-  reason?: string;
-  controlExit?: number;
-  candidateExit?: number|null;
+  benchmark?: string[]
 }
 export type Objective = "code-size"|"performance";
 export interface Setup {
@@ -103,8 +94,6 @@ export interface CustomizationBackend {
   baseline(objective: Objective): Plan;
   measure(setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal):
       Promise<Measurement>;
-  checkCorrectness?(setup: Setup, directory: string, budgetMs: number, signal?: AbortSignal):
-      Promise<DifferentialResult>;
   parameters: Record<string, Domain>;
   passes: Record<string, string[]>;
   heuristics: Record<string, string[]>;

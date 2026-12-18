@@ -295,9 +295,7 @@ int main(void) { return 0; }`);
     }
   }
   assert.equal(s.remaining, 0);
-  const result = await s.finish();
-  assert.equal(result.candidate, trial.id);
-  assert.equal(result.correctness.status, "unsupported");
+  assert.equal((await s.finish()).candidate, trial.id);
   await command(
       [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(project, "replay")]);
   await command([join(project, "replay/build/app")]);
@@ -396,75 +394,4 @@ int main(void) { return 0; }`);
   await command(
       [process.execPath, join(s.options.output, "run.ts"), "--work-dir", join(project, "replay")]);
   await command([join(project, "replay/build/app")]);
-});
-
-test("only the final improvement receives a separately timed comparison", async t => {
-  const project = await realpath(await mkdtemp(join(tmpdir(), "compiler-filter-")));
-  t.after(() => rm(project, {recursive: true, force: true}));
-  await writeFile(join(project, "filter.c"), `
-#include <stdio.h>
-#ifndef CHANGE
-#define CHANGE 0
-#endif
-#ifndef SMALL
-void padding(void) { ${"__asm__(\"nop\");".repeat(256)} }
-#endif
-int main(void) {
-  int c;
-  while ((c = getchar()) != EOF) putchar(c ^ CHANGE);
-  return 0;
-}`);
-  for (const change of [0, 1]) {
-    let calls = 0;
-    const started = performance.now();
-    const s = await Session.create(
-        {
-          project,
-          work: join(project, "work-" + change),
-          output: join(project, "out-" + change),
-          objective: "code-size",
-          limit: 1,
-          context: []
-        },
-        {
-          ...fixture.backend,
-          async checkCorrectness(setup, directory, budget, signal) {
-            calls++;
-            assert.equal(budget, 600_000);
-            assert.deepEqual(setup.recipe.stdin, ["{build}/filter"]);
-            return fixture.backend.checkCorrectness!(setup, directory, 1000, signal);
-          }
-        },
-        started);
-    const recipe = {
-      build: [["{compiler}", "filter.c", "-o", "{build}/filter"]],
-      tests: [["{build}/filter"]],
-      artifact: "{build}/filter",
-      stdin: ["{build}/filter"]
-    };
-    await assert.rejects(s.establish({...recipe, stdin: ["cat"]}), /stdin command/);
-    await s.establish(recipe);
-    recipe.stdin[0] = "ignored";
-    const {trial} = await s.experiment(
-        "tune_parameters", {rationale: "Remove padding"}, async (plan, sample) => {
-          await sample({...plan, flags: [...plan.flags, "-DSMALL", "-DCHANGE=" + change]});
-        });
-    assert.ok(trial.best && trial.best.ratio < 1, trial.error);
-    assert.equal(calls, 0);
-    const result = await s.finish();
-    assert.equal(calls, 1);
-    const check = result.correctness;
-    assert.equal(check.status, change ? "failed" : "passed");
-    assert.ok("candidate" in check);
-    assert.equal(check.candidate, trial.id);
-    assert.equal(check.budgetSeconds, 600);
-    assert.ok(check.elapsedSeconds > 0);
-    assert.ok(result.elapsedSeconds + check.elapsedSeconds <= (performance.now() - started) / 1000);
-    assert.equal(result.candidate, change ? null : trial.id);
-    assert.equal(result.ratio, change ? 1 : trial.best.ratio);
-    const report = join(s.options.work, check.directory, "correctness.json");
-    assert.deepEqual(JSON.parse(await readFile(report, "utf8")), check);
-    const config = JSON.parse(await readFile(join(s.options.output, "config.json"), "utf8"));
-    assert.equal(config.plan.flags.includes("-DSMALL"), !change);
-  }
 });

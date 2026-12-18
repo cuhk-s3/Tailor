@@ -1,13 +1,28 @@
 import {createHash} from "node:crypto";
-import {mkdir, realpath, writeFile} from "node:fs/promises";
-import {join} from "node:path";
+import {mkdir, readFile, realpath, writeFile} from "node:fs/promises";
+import {join, resolve} from "node:path";
 
-import {contained} from "../../paths.ts";
-import type {DifferentialResult, Setup} from "../customization.ts";
+import {invoke} from "../agent/compiler/llvm/process.ts";
+import {sandboxed} from "../agent/compiler/llvm/sandbox.ts";
+import {contained} from "../agent/paths.ts";
 
-import {argumentsFor} from "./build.ts";
-import {invoke} from "./process.ts";
-import {sandboxed} from "./sandbox.ts";
+export interface Comparison {
+  project: string;
+  validation: string;
+  command: string[];
+  output: string;
+  inputs?: string[];
+}
+
+interface DifferentialResult {
+  status: "passed"|"failed"|"inconclusive";
+  cases: number;
+  seed?: number;
+  reason?: string;
+  inputFile?: string;
+  controlExit?: number;
+  candidateExit?: number|null;
+}
 
 const seed = 42;
 
@@ -18,20 +33,21 @@ function sample(index: number) {
   return createHash("shake256", {outputLength: length}).update(key).digest();
 }
 
-async function filter(setup: Setup, directory: string, name: string, signal: AbortSignal) {
-  const build = join(directory, name, "compile", "build");
-  const args = argumentsFor(setup.recipe.stdin!, {build, project: setup.project});
-  if (!contained(build, await realpath(args[0])))
+async function filter(test: Comparison, name: string, signal: AbortSignal) {
+  const build = join(test.validation, name, "compile", "build");
+  const [binary, ...args] = test.command;
+  const path = resolve(build, binary);
+  if (!contained(build, await realpath(path)))
     throw new Error("Expected the stdin executable in this variant's build");
   // Only scratch space is writable. The final validation builds remain unchanged.
-  const scratch = join(directory, "correctness", name);
+  const scratch = join(test.output, name);
   await mkdir(scratch, {recursive: true});
-  const {argv, env} = await sandboxed(args, scratch);
+  const {argv, env} = await sandboxed([path, ...args], scratch);
   return async (input: Buffer) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const {code} = await invoke(
-        argv, {cwd: setup.project, env, input, signal, group: true, timeout: 5000}, chunk => {
+        argv, {cwd: test.project, env, input, signal, group: true, timeout: 5000}, chunk => {
           size += chunk.length;
           if (size <= 16 * 1024 * 1024) chunks.push(chunk);
         });
@@ -48,17 +64,19 @@ function equal(a: Observation, b: Observation) {
 }
 
 export async function checkCorrectness(
-    setup: Setup, directory: string, budgetMs: number,
-    signal?: AbortSignal): Promise<DifferentialResult> {
+    test: Comparison, budgetMs: number, signal?: AbortSignal): Promise<DifferentialResult> {
   const deadline = AbortSignal.timeout(budgetMs);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const result: DifferentialResult = {status: "inconclusive", cases: 0, seed};
+  const {inputs} = test;
+  const result:
+      DifferentialResult = {status: "inconclusive", cases: 0, seed: inputs ? undefined : seed};
   let first: Buffer|undefined, varied = false, confirming = false;
   try {
-    const control = await filter(setup, directory, "control", stop);
-    const candidate = await filter(setup, directory, "candidate", stop);
-    while (!stop.aborted) {
-      const input = sample(result.cases);
+    const control = await filter(test, "control", stop);
+    const candidate = await filter(test, "candidate", stop);
+    while (!stop.aborted && (!inputs || result.cases < inputs.length)) {
+      const input =
+          inputs ? await readFile(inputs[result.cases], {signal: stop}) : sample(result.cases);
       const reference = await control(input);
       if (reference.code !== 0) return {...result, reason: "Control rejected byte input"};
       const actual = await candidate(input);
@@ -71,13 +89,14 @@ export async function checkCorrectness(
       }
       result.cases++;
       if (mismatch) {
-        const evidence = join(directory, "correctness");
+        const evidence = test.output;
         await writeFile(join(evidence, "input.bin"), input);
         await writeFile(join(evidence, "control.stdout"), reference.out);
         await writeFile(join(evidence, "candidate.stdout"), actual.out);
         return {
           ...result,
           status: "failed",
+          inputFile: inputs?.[result.cases - 1],
           controlExit: reference.code,
           candidateExit: actual.code
         };
@@ -90,6 +109,8 @@ export async function checkCorrectness(
     if (error !== deadline.reason || confirming) return {...result, reason: String(error)};
   }
   signal?.throwIfAborted();
+  if (inputs && result.cases !== inputs.length)
+    return {...result, reason: "Input replay exceeded its time budget"};
   // A command that ignores stdin can otherwise pass every comparison.
   return varied ? {...result, status: "passed"} :
                   {...result, reason: "Insufficient distinct control outputs"};

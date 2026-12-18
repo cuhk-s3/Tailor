@@ -24,12 +24,7 @@ export function sessionTools(s: Session) {
           build: commands,
           tests: commands,
           artifact: Type.Optional(text),
-          benchmark: Type.Optional(argv),
-          stdin: Type.Optional(Type.Array(text, {
-            minItems: 1,
-            description:
-                "For a deterministic CPU filter accepting arbitrary bytes, supply its argv starting with {build}/. Finish compares its exit status and binary stdout on identical stdin for 600 seconds."
-          }))
+          benchmark: Type.Optional(argv)
         }),
         (p, signal) => s.establish(p, signal)),
     tool(

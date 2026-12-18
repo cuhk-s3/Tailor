@@ -7,7 +7,6 @@ import {type CustomizationBackend, type Domain, type Frontend, IncompatibleParam
 
 import {discover} from "./build.ts";
 import {measure} from "./evaluate.ts";
-import {checkCorrectness} from "./correctness.ts";
 import {parameterArgs, parseOptions} from "./options.ts";
 import {command, CommandError} from "./process.ts";
 import {collectProfile} from "./profile.ts";
@@ -205,7 +204,6 @@ export function llvmBackend(
     name: compiler.frontend ? compiler.frontend.kind + "/LLVM" : "LLVM",
     analysis: llvmAnalysis,
     collectProfile,
-    checkCorrectness: compiler.frontend?.kind === "triton" ? undefined : checkCorrectness,
     compiler,
     measure(setup, plan, directory, control, signal) {
       return measure(setup, plan, directory, control, signal, prepared.get(setup)?.get(plan.patch));

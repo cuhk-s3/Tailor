@@ -8,5 +8,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["agent/**/*.ts", "tests/**/*.ts"]
+  "include": ["agent/**/*.ts", "evaluation/**/*.ts", "tests/**/*.ts"]
 }

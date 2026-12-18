@@ -16,24 +16,4 @@ Pass `--max-usd AMOUNT` to budget model spending for one run. Exploration contin
 
 Pi reports a cost after each model response, using the provider's billed amount when available or its model pricing and token usage otherwise. A request started below budget can take the total above the limit. Once the limit is reached or a response cannot be priced, the session stops issuing model requests and validates the best measured selection locally. Without a measured baseline it exits with the evidence directory and no bundle. `run_status` exposes the live budget. The work directory's `budget.json` records known spending at shutdown, including provider and estimated subtotals and the number of unpriced responses. A delivered bundle includes the budget in `result.json`.
 
-Finish independently rebuilds and checks the best improving candidate against a fresh control. If the improvement disappears or the candidate fails its checks, finish validates the baseline for delivery. In `result.json`, `elapsedSeconds` measures wall-clock time from compiler setup through this validation, including model calls, builds and benchmarks. The clock stops before the differential check and any fallback it triggers.
-
-## Differential check
-
-For a deterministic CPU application that accepts arbitrary bytes on stdin and writes its result to stdout, include a `stdin` command in the baseline recipe. The first argument must resolve to an executable in each variant's build. For example, a zlib build with a command-line compressor can use this recipe field.
-
-```json
-{"stdin": ["{build}/minigzip", "-c"]}
-```
-
-After a candidate retains its improvement, finish compares the two final builds for up to 600 seconds without model requests or experiment rounds. The sandbox gives each application separate writable scratch space. The session sends both applications the same reproducible byte streams of 1 to 65,536 bytes and compares exit status and complete binary stdout. It repeats the first input and any difference to check repeatability. Stderr is excluded.
-
-`result.json` records the check under `correctness`. A completed comparison reports the trial, seed, case count and independent elapsed time. A pass requires matching results and at least two distinct control outputs. This tests agreement on the sampled inputs. It cannot detect a defect shared by both builds.
-
-A confirmed difference yields `failed`. The session saves `input.bin`, `control.stdout` and `candidate.stdout` under `<work>/<correctness.directory>/correctness/`. The sibling `correctness.json` records the exit codes. An unstable result, a nonzero control exit, insufficient observations, an execution error or a single invocation exceeding 5 seconds or 16 MiB of stdout yields `inconclusive`. Both outcomes trigger baseline validation and delivery.
-
-With no improving candidate, the check is `skipped`. A missing `stdin` command or unsupported backend such as Triton yields `unsupported` and leaves the ordinary validation decision in place.
-
-## Delivery
-
-The output contains result.json, the recipe and toolchain in config.json, candidates.json, compiler.diff and a standalone TypeScript build runner with its dependencies. Replay uses the recorded project and toolchain. With the recorded checkout and build dependencies it can rebuild a missing baseline compiler or apply the delivered patch at the pinned commit.
+Finish independently rebuilds and checks the best improving candidate against a fresh control. If the improvement disappears or the candidate fails its checks, finish validates the baseline for delivery. The output contains result.json, the recipe and toolchain in config.json, candidates.json, compiler.diff and a standalone TypeScript build runner with its dependencies. In `result.json`, `elapsedSeconds` measures wall-clock time from compiler setup through final validation, including model calls, builds and benchmarks. Replay uses the recorded project and toolchain. With the recorded checkout and build dependencies it can rebuild a missing baseline compiler or apply the delivered patch at the pinned commit.

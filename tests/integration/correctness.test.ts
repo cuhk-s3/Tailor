@@ -4,8 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test, {type TestContext} from "node:test";
 
-import type {Setup} from "../../agent/compiler/customization.ts";
-import {checkCorrectness} from "../../agent/compiler/llvm/correctness.ts";
+import {checkCorrectness} from "../../evaluation/compare.ts";
 
 async function filters(t: TestContext, control: string, candidate = control) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "filters-")));
@@ -15,15 +14,15 @@ async function filters(t: TestContext, control: string, candidate = control) {
     await mkdir(build, {recursive: true});
     await writeFile(join(build, "filter"), "#!/bin/sh\n" + source + "\n", {mode: 0o755});
   }
-  const setup: Setup = {
-    compiler: {executable: "unused", version: "test"},
+  const comparison = {
     project: directory,
-    objective: "code-size",
-    recipe: {build: [], tests: [], stdin: ["{build}/filter"]}
+    validation: directory,
+    command: ["filter"],
+    output: join(directory, "correctness")
   };
-  const run = (ms: number, signal?: AbortSignal) => checkCorrectness(setup, directory, ms, signal);
+  const run = (ms: number, signal?: AbortSignal) => checkCorrectness(comparison, ms, signal);
   const evidence = (file: string) => readFile(join(directory, "correctness", file));
-  return {run, evidence};
+  return {run, evidence, comparison};
 }
 
 test("the deadline ends a sequence of equal binary stdin comparisons", async t => {
@@ -70,4 +69,19 @@ test("external cancellation interrupts a pending comparison", async t => {
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 100);
   await assert.rejects(run(5000, stop.signal), {name: "AbortError"});
+});
+
+test("a fixed input set is replayed exactly once and records the failing file", async t => {
+  const {comparison, evidence} = await filters(t, "cat", "tr a A");
+  const inputs = ["one", "two"].map(name => join(comparison.project, name));
+  await writeFile(inputs[0], "hello");
+  await writeFile(inputs[1], "world");
+  const pass = await checkCorrectness({...comparison, inputs}, 5000);
+  assert.equal(pass.status, "passed", pass.reason);
+  assert.equal(pass.cases, 2);
+  await writeFile(inputs[1], "test data");
+  const fail = await checkCorrectness({...comparison, inputs}, 5000);
+  assert.equal(fail.status, "failed", fail.reason);
+  assert.equal(fail.inputFile, inputs[1]);
+  assert.equal((await evidence("input.bin")).toString(), "test data");
 });
