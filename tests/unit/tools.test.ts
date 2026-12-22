@@ -450,8 +450,8 @@ test("Optuna receives measured scores and pruned trials", async t => {
   const tool = compilerTools({
                  backend,
                  experiment: async (_m: string, _p: unknown, run: Strategy) => {
-                   await run(base, async () => 1, patchlessDir);
-                   return {remaining: 0};
+                   const warning = await run(base, async () => 1, patchlessDir);
+                   return {remaining: 0, warning};
                  }
                } as unknown as Session)
                    .find(t => t.name === "tune_pass_order")!;

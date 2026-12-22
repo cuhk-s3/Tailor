@@ -30,7 +30,7 @@ export interface Experiment {
   rationale: string
 }
 export type Sample = (plan: Plan) => Promise<number|undefined>;
-export type Strategy = (parent: Plan, sample: Sample, directory: string) => Promise<void>;
+export type Strategy = (parent: Plan, sample: Sample, directory: string) => Promise<void|string>;
 interface Candidate {
   plan: Plan;
   result: Measurement
@@ -277,8 +277,9 @@ export class Session {
       await save(historyFile, this.history);
       let winner: Candidate|undefined;
       const setup = this.setup, control = this.control;
+      let warning;
       try {
-        await strategy(plan, async plan => {
+        warning = await strategy(plan, async plan => {
           plan = {...plan, level: row.level};
           signal?.throwIfAborted();
           const sampleDir = join(dir, "sample-" + (++row.samples));
@@ -320,7 +321,7 @@ export class Session {
       }
       await save(historyFile, this.history);
       signal?.throwIfAborted();
-      return {trial: row, remaining: this.remaining, best: this.best};
+      return {trial: row, remaining: this.remaining, best: this.best, ...(warning && {warning})};
     });
   }
   async finish(signal?: AbortSignal) {

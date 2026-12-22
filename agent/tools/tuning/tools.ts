@@ -1,6 +1,6 @@
 import {Type, type Static, type TProperties} from "typebox";
 import {type CustomizationBackend, IncompatibleParameters, validateValue, type Domain, type ParameterValue, type Plan, type Stage} from "../../compiler/customization.ts";
-import type {Experiment, Session} from "../../session.ts";
+import type {Strategy, Session} from "../../session.ts";
 import {common, text, tool} from "../definition.ts";
 import {tune, type Axis, type Pipelines, type Tuner} from "./tuners.ts";
 
@@ -9,11 +9,9 @@ const closed = {
 };
 const scalar = Type.Union([Type.Number(), Type.Boolean(), Type.String(), Type.Array(Type.String())]);
 function automatic<T extends TProperties>(fields: T) {
-  const mode = Type.Literal("automatic");
   return [
     Type.Object(
         {
-          mode,
           tuner: Type.Literal("grid"),
           ...fields,
           budget: Type.Optional(
@@ -22,7 +20,6 @@ function automatic<T extends TProperties>(fields: T) {
         closed),
     Type.Object(
         {
-          mode,
           tuner: Type.Literal("optuna"),
           ...fields,
           budget: Type.Integer({
@@ -58,6 +55,10 @@ const dimension = Type.Union([
       },
       closed),
 ]);
+const space = Type.Array(dimension, {minItems: 1});
+const declarations = Type.Array(
+    Type.Object({name: text, defaultValue: Type.Union([Type.Number(), Type.Boolean()])}, closed),
+    {minItems: 1});
 const pipelineTarget = Type.Optional(Type.Union([
   Type.Object({scope: Type.Literal("project")}, closed),
   Type.Object(
@@ -76,6 +77,7 @@ const passOrderRequest = Type.Union([
       },
       closed),
   ...automatic({
+    mode: Type.Literal("automatic"),
     target: pipelineTarget,
     stages: Type.Array(Type.Object({...stage, reorder: Type.Boolean()}, closed), many),
     reorderStages: Type.Boolean()
@@ -109,9 +111,8 @@ function parameterAxis(domains: Record<string, Domain>, d: Static<typeof dimensi
 }
 
 async function parameterSearch(
-    s: Session, backend: CustomizationBackend, space: Static<typeof dimension>[], defaults?: string[],
-    parent?: string) {
-  const domains = parent ? s.parameterDomains(parent) : backend.parameters;
+    s: Session, domains: Record<string, Domain>, space: Static<typeof dimension>[],
+    defaults?: string[]) {
   const axes = space.map(d => parameterAxis(domains, d));
   const scoped = space.some(d => d.files);
   const tunerAxes: Axis[] = [];
@@ -136,7 +137,7 @@ async function parameterSearch(
     for (const [file, indices] of bindings) {
       if (!indices.length) continue;
       const settings = Object.fromEntries(indices.map(i => [space[i].name, axes[i].value(point[i])]));
-      plan = backend.configure(plan, settings, file === undefined ? undefined : [file]);
+      plan = s.backend.configure(plan, settings, file === undefined ? undefined : [file]);
     }
     return plan;
   }
@@ -212,13 +213,12 @@ function pipelineSearch(
   return {axes: space.axes, key, points};
 }
 
-async function automaticTrial(
-    s: Session, method: "tune_parameters"|"tune_pass_order", proposal: Experiment,
+function searchStrategy(
     request: {tuner: Tuner; budget?: number}, axes: Axis[],
-    configure: (parent: Plan, point: number[]) => Plan, signal?: AbortSignal, pipelines?: Pipelines) {
-  let warning;
-  const result = await s.experiment(method, proposal, async (parent, sample, dir) => {
-    warning = await tune(request.tuner, axes, request.budget, dir, async point => {
+    configure: (parent: Plan, point: number[]) => Plan, signal?: AbortSignal,
+    pipelines?: Pipelines): Strategy {
+  return (parent, sample, dir) => {
+    return tune(request.tuner, axes, request.budget, dir, async point => {
       let plan;
       try {
         plan = configure(parent, point);
@@ -228,8 +228,7 @@ async function automaticTrial(
       }
       return sample(plan);
     }, signal, pipelines);
-  }, signal);
-  return warning ? {...result, warning} : result;
+  };
 }
 
 export function exposureTool(s: Session) {
@@ -240,9 +239,7 @@ export function exposureTool(s: Session) {
         parent: Type.Optional(text),
         rationale: text,
         files: Type.Array(text, {minItems: 1, uniqueItems: true}),
-        options: Type.Array(
-            Type.Object({name: text, defaultValue: Type.Union([Type.Number(), Type.Boolean()])}, closed),
-            {minItems: 1}),
+        options: declarations,
         diff: Type.String({minLength: 1, maxLength: 1_000_000})
       }),
       (p, signal) => s.exposeParameters(p, signal));
@@ -259,7 +256,7 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           request: Type.Union([
             Type.Object(
                 {mode: Type.Literal("manual"), settings: Type.Array(entry, {minItems: 1})}, closed),
-            ...automatic({space: Type.Array(dimension, {minItems: 1})})
+            ...automatic({mode: Type.Literal("automatic"), space})
           ])
         }),
         async (p, signal) => {
@@ -274,12 +271,15 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
                   await sample(backend.configure(parent, values, files));
                 }, signal);
           }
-          const {axes, configure} = await parameterSearch(s, backend, req.space, files, p.parent);
+          const {axes, configure} = await parameterSearch(
+              s, p.parent ? s.parameterDomains(p.parent) : backend.parameters, req.space, files);
           const groups = req.space.map(d => d.files ?? files);
           const target = groups.every(group => group !== undefined) ?
               {scope: "file" as const, files: [...new Set(groups.flat())]} :
               undefined;
-          return automaticTrial(s, "tune_parameters", {...p, target}, req, axes, configure, signal);
+          return s.experiment(
+              "tune_parameters", {...p, target}, searchStrategy(req, axes, configure, signal),
+              signal);
         }),
     tool(
         "tune_pass_order",
@@ -308,9 +308,9 @@ export function tuningTools(s: Session, backend: CustomizationBackend) {
           }
           backend.pipeline(req.stages);
           const space = pipelineSearch(backend, req.stages, req.reorderStages);
-          return automaticTrial(
-              s, "tune_pass_order", proposal, req, space.axes,
-              (parent, point) => assign(parent, space.key(point)), signal, space);
+          const strategy = searchStrategy(
+              req, space.axes, (parent, point) => assign(parent, space.key(point)), signal, space);
+          return s.experiment("tune_pass_order", proposal, strategy, signal);
         }),
   ];
 }
