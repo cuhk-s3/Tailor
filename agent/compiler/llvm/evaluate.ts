@@ -43,6 +43,28 @@ export async function stage(setup: Setup, plan: Plan, dir: string) {
   await copyFile(join(lib, "build.ts"), join(dir, "run.ts"));
 }
 
+// Search needs the patched option catalog before the first project build.
+export async function prepareCompiler(
+    setup: Setup, plan: Plan, directory: string, signal?: AbortSignal) {
+  const bundle = join(directory, "compiler");
+  await stage(setup, plan, bundle);
+  const log = join(directory, "llvm-build.log");
+  try {
+    const runtime = await incrementalCompiler(
+        setup.compiler, join(bundle, "compiler.diff"),
+        join(setup.sessionWork ?? directory, "llvm-incremental"), log, signal);
+    if (runtime) return runtime;
+    const work = join(directory, "prepared");
+    await isolated(
+        [process.execPath, join(bundle, "run.ts"), "--compiler-only", work], directory, directory,
+        log, signal, 10_800_000);
+    return join(work, "llvm-build/bin", setup.compiler.frontend ? "opt" : "clang");
+  } catch (error) {
+    if (error instanceof CommandError) throw new Rejected(error.message);
+    throw error;
+  }
+}
+
 export async function measure(
     setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal,
     preparedCompiler?: string): Promise<Measurement> {

@@ -129,7 +129,9 @@ async function prepare(c: Toolchain, dir: string, work: string, patch: string) {
       source, c.revision, work, c.environment ?? {},
       patch.trim() ? join(dir, "compiler.diff") : undefined, c.frontend);
 }
-async function build(dir: string, work: string, preparedCompiler?: string, traceFiles: string[] = []) {
+async function build(
+    dir: string, work: string, preparedCompiler?: string, traceFiles: string[] = [],
+    compilerOnly = false) {
   const config: Bundle = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
   await mkdir(work);
   const patch = await readFile(join(dir, "compiler.diff"), "utf8");
@@ -143,6 +145,7 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
     // Keep captured compiler jobs and diagnostic replay anchored to this measured compiler.
     await symlink(dirname(dirname(runtime)), join(work, "llvm-build"), "dir");
   }
+  if (compilerOnly) return;
   const project = config.project, build = join(work, "build");
   await mkdir(build);
   const trace = join(work, "invocations.jsonl"), driver = join(work, "driver.json");
@@ -239,11 +242,13 @@ async function build(dir: string, work: string, preparedCompiler?: string, trace
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [option, path, extra, value, ...rest] = process.argv.slice(2);
-  if (option !== "--work-dir" || !path || rest.length ||
-      (extra && (!["--prepared-compiler", "--trace-files"].includes(extra) || !value)))
+  const compilerOnly = option === "--compiler-only";
+  if ((!compilerOnly && option !== "--work-dir") || !path || rest.length ||
+      (extra &&
+       (compilerOnly || !["--prepared-compiler", "--trace-files"].includes(extra) || !value)))
     throw new Error("Usage: node run.ts --work-dir NEW_DIRECTORY");
   await build(
       dirname(fileURLToPath(import.meta.url)), resolve(path),
       extra === "--prepared-compiler" ? value : undefined,
-      extra === "--trace-files" ? JSON.parse(value) : []);
+      extra === "--trace-files" ? JSON.parse(value) : [], compilerOnly);
 }
