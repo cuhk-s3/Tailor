@@ -5,14 +5,15 @@ import {argv, commands, text, tool} from "./definition.ts";
 export function sessionTools(s: Session) {
   return [
     tool(
-        "run_status", "Show measured candidates, remaining experiments, model budget and current best.",
+        "run_status",
+        "Show measured candidates, remaining experiments, model budget current best and recent evidence IDs. Use analysis_overview for the full catalog.",
         Type.Object({}), async () => s.status()),
     tool(
         "inspect",
         "List a directory or read a file. Area is project, compiler, or evidence (run artifacts including inputs). Offset counts bytes for files and entries for directories.",
         Type.Object({
-          area:
-              Type.Union([Type.Literal("project"), Type.Literal("evidence"), Type.Literal("compiler")]),
+          area: Type.Union(
+              [Type.Literal("project"), Type.Literal("evidence"), Type.Literal("compiler")]),
           path: Type.String(),
           offset: Type.Optional(Type.Integer({minimum: 0}))
         }),

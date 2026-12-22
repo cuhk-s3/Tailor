@@ -78,6 +78,7 @@ test("join actual pass decisions with final codegen, paired measurements and ext
   const followed = await pool.follow("001.1.control", feedback);
   assert.equal(followed.observed?.instructions, view.controlFunction!.metrics.instructions);
   assert.ok(followed.report);
+  await assert.rejects(pool.view(view.id, "kernel", 0, {compareTo: view.id}), /distinct/);
   const related = await pool.view(view.id, "kernel", 0, {compareTo: followed.report});
   assert.equal(related.joint?.reference?.report, followed.report);
   assert.equal(

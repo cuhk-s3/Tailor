@@ -27,7 +27,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         benchmark: ["{build}/app"]
       }
     ],
-    ["analysis_context", {query: "functions", symbol: "main"}],
+    ["rank_functions", {}],
+    ["compiler_capabilities", {parent: "baseline", scope: "all", query: "inline"}],
     ["finish", {}],
     null,
     [
@@ -42,19 +43,27 @@ test("unattended CLI exposes internal tools and publishes a measured performance
     ],
     ["collect_profile", {build: "001.3"}],
     [
-      "update_shared_context",
+      "write_shared_context",
       {notes: "The entry point returns a constant. [[evidence:baseline-profile]]"}
     ],
+    ["edit_shared_context", {before: "a constant", after: "zero"}],
     ["finish", {}],
   ];
   let turn = 0;
   let reportUsage = true;
   let initialInstructions = "";
   const advertised = new Set<string>();
+  let responsesTools: {name: string; strict?: boolean; parameters: {required?: string[]}}[] = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const input = JSON.parse(body);
+    if (req.url === "/v1/responses") {
+      responsesTools = input.tools;
+      res.writeHead(400, {"Content-Type": "application/json"});
+      res.end(JSON.stringify({error: {message: "Request captured"}}));
+      return;
+    }
     if (turn === 0) initialInstructions = JSON.stringify([input.messages, input.tools]);
     for (const item of input.tools ?? []) advertised.add(item.function.name);
     const call = calls[turn++];
@@ -103,12 +112,14 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         baseUrl: url,
         api: "openai-completions",
         apiKey: "test",
-        models: [{
-          id: "test",
-          contextWindow: 32768,
-          maxTokens: 4096,
-          cost: {input: 10, output: 100, cacheRead: 1, cacheWrite: 10}
-        }],
+        models: [
+          {id: "responses", api: "openai-responses", contextWindow: 32768, maxTokens: 4096}, {
+            id: "test",
+            contextWindow: 32768,
+            maxTokens: 4096,
+            cost: {input: 10, output: 100, cacheRead: 1, cacheWrite: 10}
+          }
+        ],
       }
     }
   }));
@@ -117,15 +128,21 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       [
         "agent/main.ts", "--compiler-source", fixture.source, "-C", project, "--objective",
         "performance", ...limits, "--output", out, "--work-dir", join(dir, work), "--no-tui", "-m",
-        "localtest/test"
+        work === "schema" ? "localtest/responses" : "localtest/test"
       ],
       {
         env: {...process.env, PI_CODING_AGENT_DIR: pi, COMPILER_AGENT_LLVM_CACHE: fixture.cache},
         timeout: 180000
       });
+  await assert.rejects(run("schema", join(dir, "schema-out"), "-n", "1"), /Request captured/);
+  const rank = responsesTools.find(t => t.name === "rank_functions");
+  assert.equal(rank?.strict, false);
+  assert.deepEqual(rank?.parameters.required ?? [], []);
+  assert.deepEqual(
+      responsesTools.find(t => t.name === "write_shared_context")?.parameters.required, ["notes"]);
   await run("work", output, "-n", "1");
   assert.ok(advertised.has("tune_pass_order"));
-  assert.ok(advertised.has("analysis_context"));
+  assert.ok(advertised.has("rank_functions"));
   assert.ok(!advertised.has("query_functions"));
   assert.match(initialInstructions, /request\.target\.symbol/);
   assert.doesNotMatch(
@@ -135,12 +152,17 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   const trace = await readFile(
       join(dir, "work/trajectory", traces.find(name => name.endsWith(".jsonl"))!), "utf8");
   assert.match(trace, /"role":"toolResult"/);
-  assert.match(trace, /"name":"update_shared_context"/);
-  assert.match(trace, /"name":"analysis_context"/);
+  assert.match(trace, /"name":"write_shared_context"/);
+  assert.match(trace, /"name":"rank_functions"/);
   assert.match(trace, /"matchingUnits":/);
+  const result = trace.split("\n")
+                     .filter(Boolean)
+                     .map(line => JSON.parse(line).message)
+                     .find(m => m?.toolName === "compiler_capabilities");
+  assert.ok(result.details.total > 0);
   const overview = await readFile(join(output, "shared-context.md"), "utf8");
   assert.equal(overview, await readFile(join(dir, "work/shared-context.md"), "utf8"));
-  assert.equal(overview, "The entry point returns a constant. [[evidence:baseline-profile]]");
+  assert.equal(overview, "The entry point returns zero. [[evidence:baseline-profile]]");
   const evidence = JSON.parse(await readFile(join(output, "evidence.json"), "utf8"));
   assert.equal(evidence.profiles[0].id, "baseline-profile");
   assert.equal(evidence.profiles[0].metric, "cpu-samples");

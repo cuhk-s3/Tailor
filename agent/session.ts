@@ -111,7 +111,7 @@ export class Session {
         const start = current.indexOf(replace);
         if (!replace || start < 0 || start !== current.lastIndexOf(replace))
           throw new Error(
-              "Expected one exact passage in shared-context.md. Read it again with inspect.");
+              "Expected one exact passage in shared-context.md. Read it with inspect or use write_shared_context for the whole document.");
         next = current.slice(0, start) + notes + current.slice(start + replace.length);
       }
       // Only explicit citations refer to session evidence. Ordinary Markdown stays free-form.
@@ -123,10 +123,17 @@ export class Session {
       return {path, citations};
     });
   }
-  parameterDomains(parent?: string) {
-    if (!parent) return this.backend.parameters;
+  private candidate(parent: string) {
     const candidate = this.candidates.get(parent);
-    if (!candidate) throw new Error("Unknown measured parent");
+    if (!candidate)
+      throw new Error("Unknown measured parent. Choose from: " + [
+        "baseline", ...this.candidates.keys()
+      ].join(", "));
+    return candidate;
+  }
+  parameterDomains(parent?: string) {
+    if (!parent || parent === "baseline") return this.backend.parameters;
+    const candidate = this.candidate(parent);
     return {...this.backend.parameters, ...candidate.plan.exposedParameters};
   }
   async exposeParameters(p: ParameterExposure&{
@@ -136,8 +143,7 @@ export class Session {
     return this.exclusive(async () => {
       if (!this.control || !this.setup || this.explorationComplete)
         throw new Error("Measured baseline and available budget required");
-      const parent = p.parent ? this.candidates.get(p.parent) : this.control;
-      if (!parent) throw new Error("Unknown measured parent");
+      const parent = p.parent && p.parent !== "baseline" ? this.candidate(p.parent) : this.control;
       if (!this.backend.exposeParameters) throw new Error("Backend cannot expose source parameters");
       const directory = await mkdtemp(join(this.options.work, "exposure-"));
       const id = basename(directory);
@@ -169,6 +175,7 @@ export class Session {
       compiler: this.compiler,
       baseline: this.control?.result,
       best: this.best,
+      evidence: this.analysis.summary(),
       remaining: this.remaining,
       budget: this.budget?.status(),
       finished: this.finished,
@@ -236,8 +243,7 @@ export class Session {
         throw new Error("Measured baseline and available budget required");
       this.analysis.validate(p.evidence);
       await this.analysis.checkFeedback(p.feedback);
-      const parent = p.parent ? this.candidates.get(p.parent) : this.control;
-      if (!parent) throw new Error("Unknown measured parent");
+      const parent = p.parent && p.parent !== "baseline" ? this.candidate(p.parent) : this.control;
       const plan = structuredClone(parent.plan);
       let strategy: Strategy;
       if (typeof proposal === "function") {

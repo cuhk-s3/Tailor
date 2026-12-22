@@ -16,7 +16,9 @@ For a hardcoded numeric or boolean policy value, optionally call `expose_paramet
 
 The tool returns a prepared parent ID. Use it in `compiler_capabilities` to inspect the additional options and in `tune_parameters` to start a manual, Grid or Optuna search. Preparation uses no experiment round and does not compete for selection. Descendants inherit the options and cumulative diff. Sibling branches retain their own catalog. The measured compiler is reused for subsequent samples of the same patch. The delivered `result.json` records preparation IDs, their parents and the declared defaults for tracing trial ancestry.
 
-For either parameter tuning mode, the top-level `files` array supplies the default sources for assignments. Select sources from `analysis_context` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
+Use `compiler_capabilities` to search parameter domains. Omit `parent` or pass `baseline` for the original compiler. The default scope `all` includes every stage.
+
+For either parameter tuning mode, the top-level `files` array supplies the default sources for assignments. Select sources from `list_units` with `build` set to `baseline`. Use project-relative paths or the catalog's `{project}/` spelling. Omit `files` to tune build-wide settings. For example, this trial varies loop unrolling in the decoder and measures the whole project.
 
 ```json
 {"rationale":"Measure decoder loop unrolling","files":["inflate.c"],"request":{"mode":"automatic","tuner":"grid","space":[{"name":"unroll-threshold","min":0,"max":300,"step":20}]}}

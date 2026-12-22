@@ -7,18 +7,18 @@ import {text, tool} from "./definition.ts";
 export function profileTool(s: Session) {
   return tool(
       "collect_profile",
-      "Collect a fresh objective-specific profile of one retained measured build. Choose a sample or paired control build ID from analysis_context. Returns a new evidence ID and the largest symbol weights. Uses no experiment rounds.",
+      "Collect a fresh objective-specific profile of one retained measured build. Choose a sample or paired control build ID from analysis_overview. Returns a new evidence ID and the largest symbol weights. Uses no experiment rounds.",
       Type.Object({build: text}), (p, signal) => s.collectProfile(p.build, signal));
 }
 
-const selection = {
-  symbol: Type.Optional(text),
-  offset: Type.Optional(Type.Integer({minimum: 0})),
-  compareTo: Type.Optional(Type.String({
-    minLength: 1,
-    description:
-        "Measured reference report ID for the same unit and symbol. Defaults to the paired control."
-  })),
+const offset = Type.Optional(Type.Integer({minimum: 0}));
+const exact = Type.String({
+  minLength: 1,
+  pattern: "[^*]",
+  description: "Exact name. Omit optional filters to include all names."
+});
+const filters = {
+  offset,
   location: Type.Optional(Type.String({
     minLength: 1,
     description: "Exact source location for joint remarks. Metrics remain function-wide."
@@ -58,65 +58,59 @@ function present(s: Session, view: ReportView, query?: string) {
 export function analysisTools(s: Session) {
   return [
     tool(
-        "analysis_context",
-        "Query shared evidence. Overview lists builds, inputs, profiles, reports and diagnostics. Units lists a build's translation units. Functions ranks project linkage names by CPU samples or text bytes and returns matching files and unit IDs, followed by unweighted remark symbols. Profile returns raw symbol weights. Symbol looks up an exact linkage name across builds and inputs.",
+        "analysis_overview", "List inputs, measured builds, profiles, reports and diagnostics.",
+        Type.Object({offset}), p => s.analysis.catalog(undefined, p.offset)),
+    tool(
+        "list_units", "List captured translation units for a measured build.",
+        Type.Object({build: text, offset}), p => s.analysis.catalog(p.build, p.offset)),
+    tool(
+        "rank_functions",
+        "Rank project functions by CPU samples or text bytes with matching files and unit IDs. Empty arguments select the baseline and its latest profile. Omit filters for all files and symbols.",
         Type.Object({
-          query: Type.Optional(Type.Union([
-            Type.Literal("overview"), Type.Literal("units"), Type.Literal("functions"),
-            Type.Literal("profile"), Type.Literal("symbol")
-          ])),
           build: Type.Optional(text),
           profile: Type.Optional(text),
-          file: Type.Optional(text),
-          symbol: Type.Optional(text),
-          offset: Type.Optional(Type.Integer({minimum: 0})),
+          file: Type.Optional(exact),
+          symbol: Type.Optional(exact),
+          offset,
           limit: Type.Optional(Type.Integer({minimum: 1, maximum: 50}))
         }),
-        async (p, signal) => {
-          const query = p.query ??
-              (p.profile    ? "profile" :
-                   p.build  ? "units" :
-                   p.symbol ? "symbol" :
-                              "overview");
-          if (query === "functions") return s.analysis.queryFunctions(p, signal);
-          if (p.file || p.limit !== undefined)
-            throw new Error("File and limit require the functions query");
-          switch (query) {
-            case "overview":
-              if (p.build || p.profile || p.symbol)
-                throw new Error("Overview accepts only an offset");
-              return s.analysis.catalog(undefined, p.offset);
-            case "units":
-              if (!p.build || p.profile || p.symbol)
-                throw new Error("Units requires a build ID and accepts only an offset filter");
-              return s.analysis.catalog(p.build, p.offset);
-            case "profile":
-              if (!p.profile || p.build)
-                throw new Error("Profile requires a profile ID and accepts symbol and offset filters");
-              return s.analysis.profileRows(p.profile, p.symbol, p.offset);
-            case "symbol":
-              if (!p.symbol || p.build || p.profile)
-                throw new Error(
-                    "Symbol requires an exact linkage name and accepts only an offset filter");
-              return s.analysis.lookup(p.symbol, p.offset, signal);
-          }
-        }),
+        (p, signal) => s.analysis.queryFunctions(p, signal)),
     tool(
-        "update_shared_context",
-        "Write free-form Markdown about program semantics and cross-stage findings. Use [[evidence:ID]] for checked citations. Supply replace to edit one exact passage, otherwise notes replaces the document.",
-        Type.Object({notes: Type.String(), replace: Type.Optional(text)}),
-        p => s.updateContext(p.notes, p.replace)),
+        "read_profile", "Read raw symbol weights from one profile.",
+        Type.Object({profile: text, symbol: Type.Optional(exact), offset}),
+        async p => s.analysis.profileRows(p.profile, p.symbol, p.offset)),
+    tool(
+        "lookup_symbol", "Find an exact linkage name across builds and inputs.",
+        Type.Object({symbol: exact, offset}),
+        (p, signal) => s.analysis.lookup(p.symbol, p.offset, signal)),
+    tool(
+        "write_shared_context",
+        "Write the complete shared-context.md document. Cite registered evidence with [[evidence:ID]].",
+        Type.Object({notes: Type.String()}), p => s.updateContext(p.notes)),
+    tool(
+        "edit_shared_context",
+        "Replace one unique exact passage in shared-context.md. Read it first with inspect.",
+        Type.Object({before: text, after: Type.String()}), p => s.updateContext(p.after, p.before)),
     tool(
         "analyze_unit",
-        "Collect a unit report. Select an exact symbol to relate middle-end and machine remarks, function metrics, diagnostics and profile evidence. compareTo, location and query require a symbol.",
-        Type.Object({build: text, unit: text, ...selection}),
-        async p =>
-            present(s, await s.analysis.analyze(p.build, p.unit, p.symbol, p.offset, p), p.query)),
+        "Collect a measured unit report. Optionally select an exact linkage name for a joint view with its paired control.",
+        Type.Object({build: text, unit: text, symbol: Type.Optional(exact), offset}),
+        async p => present(s, await s.analysis.analyze(p.build, p.unit, p.symbol, p.offset))),
     tool(
         "read_analysis",
-        "Read saved evidence. A measured report and symbol support the same joint analysis as analyze_unit. Use compareTo for a different measured reference and query to search both stages and available controls.",
-        Type.Object({id: text, ...selection}),
+        "Read a saved report. Select a measured symbol to filter joint remarks by location or query.",
+        Type.Object({id: text, symbol: Type.Optional(exact), ...filters}),
         async p => present(s, await s.analysis.view(p.id, p.symbol, p.offset, p), p.query)),
+    tool(
+        "compare_analysis",
+        "Compare one function across two distinct measured report IDs for the same unit. Use report IDs from analysis_overview.",
+        Type.Object({current: text, reference: text, symbol: exact, ...filters}),
+        async p => present(
+            s,
+            await s.analysis.view(
+                p.current, p.symbol, p.offset,
+                {compareTo: p.reference, location: p.location, query: p.query}),
+            p.query)),
   ];
 }
 

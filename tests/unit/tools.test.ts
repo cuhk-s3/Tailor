@@ -5,6 +5,7 @@ import {mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile} from "node:fs/p
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {Value} from "typebox/value";
 import {Session, type Plan, type Strategy} from "../../agent/session.ts";
 import {argumentsFor} from "../../agent/compiler/llvm/build.ts";
 import {command} from "../../agent/compiler/llvm/process.ts";
@@ -20,6 +21,25 @@ const fixture = await compilerFixture();
 after(() => rm(fixture.root, {recursive: true, force: true}));
 const backend = fixture.backend;
 const base = backend.baseline("code-size");
+
+test("analysis schemas separate ranking, comparison and document edits", () => {
+  const tools = compilerTools({backend} as Session);
+  const accepts = (name: string, args: object) =>
+      Value.Check(tools.find(t => t.name === name)!.parameters, args);
+  assert.ok(accepts("analysis_overview", {}));
+  assert.ok(!accepts("analysis_overview", {file: "*", limit: 10}));
+  assert.ok(accepts("rank_functions", {}));
+  assert.ok(!accepts("rank_functions", {symbol: "*"}));
+  assert.ok(!accepts("rank_functions", {file: "*"}));
+  assert.ok(accepts("write_shared_context", {notes: "First observation"}));
+  assert.ok(!accepts("write_shared_context", {notes: "First observation", replace: " "}));
+  assert.ok(!accepts("edit_shared_context", {after: "New observation"}));
+  const unit = {build: "baseline", unit: "unit-1"};
+  assert.ok(accepts("analyze_unit", unit));
+  assert.ok(!accepts("analyze_unit", {...unit, compareTo: "baseline"}));
+  assert.ok(
+      accepts("compare_analysis", {current: "report-a", reference: "report-b", symbol: "main"}));
+});
 
 test("build substitutions preserve argv boundaries and measure text sections", () => {
   assert.deepEqual(
@@ -498,7 +518,8 @@ test(
           fixture);
       await s.establish({build: [["{compiler}"]], tests: [["check"]], artifact: "{build}/app"});
       const first = await s.experiment(
-          "change_optimization", {rationale: "replace transformation", evidence: ["input-0"]},
+          "change_optimization",
+          {parent: "baseline", rationale: "replace transformation", evidence: ["input-0"]},
           async (parent, sample) => {
             await sample({...parent, patch: "fixture change"});
           });
@@ -521,7 +542,8 @@ test(
       const [recorded] = await history(s.options.work), [published] = await history(s.options.output);
       assert.deepEqual(recorded.proposal.evidence, ["input-0"]);
       assert.ok(recorded.best.analysis);
-      assert.equal(published.proposal.evidence, undefined);
+      const index = JSON.parse(await readFile(join(s.options.output, "evidence.json"), "utf8"));
+      assert.deepEqual(published.proposal.evidence, [index.inputs[0].id]);
       assert.equal(published.best.analysis, undefined);
       assert.equal(published.best.ratio, recorded.best.ratio);
       assert.ok((await stat(join(s.options.work, "analysis/index.json"))).isFile());

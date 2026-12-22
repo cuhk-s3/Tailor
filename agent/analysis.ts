@@ -2,7 +2,7 @@ import {metricDelta, relateFunctions, type Selection} from "./relations.ts";
 import {parseProfile, type Profile} from "./profile.ts";
 import {createHash} from "node:crypto";
 import {mkdir, readFile, realpath, rename, writeFile} from "node:fs/promises";
-import {basename, join, relative, resolve} from "node:path";
+import {basename, dirname, join, relative, resolve} from "node:path";
 import {contained} from "./paths.ts";
 import type {Measurement} from "./compiler/customization.ts";
 
@@ -166,6 +166,19 @@ export class SharedAnalysis {
     const file = join(this.work, path);
     await writeFile(file + ".tmp", JSON.stringify(data, null, 2));
     await rename(file + ".tmp", file);
+  }
+  summary() {
+    const recent = (ids: Iterable<string>) => {
+      const all = Array.from(ids);
+      return {total: all.length, recent: all.slice(-5)};
+    };
+    return {
+      inputs: recent(this.inputs.map(i => i.id)),
+      builds: recent(this.builds.keys()),
+      profiles: recent(this.profiles.keys()),
+      reports: recent(this.reports.keys()),
+      diagnostics: recent(this.diagnostics.keys())
+    };
   }
   manifest() {
     return {
@@ -413,6 +426,7 @@ export class SharedAnalysis {
     return {build, report, objectiveValue: this.build(build).value, profiles, diagnostics};
   }
   private async reference(entry: Entry, id: string) {
+    if (entry.id === id) throw new Error("Choose two distinct report IDs");
     const prior = this.reports.get(id);
     if (!prior || !sameUnit(entry.unit, prior.unit) ||
         !(await this.matchingUnit(entry.build, entry.unit)) ||

@@ -8,7 +8,7 @@ export function searchParameters(
   const needle = query.trim().toLowerCase();
   const domains = Object.entries(parent ? s.parameterDomains(parent) : backend.parameters);
   const matches = domains.filter(
-      ([name, option]) => (!scope || scope === option.scope) &&
+      ([name, option]) => (!scope || scope === "all" || scope === option.scope) &&
           (name + " " + option.help).toLowerCase().includes(needle));
   // Group spellings across stages before pagination so a broad query exposes related options
   // together.
@@ -29,6 +29,7 @@ export function searchParameters(
 
 export function capabilitiesTool(s: Session) {
   const backend = s.backend;
+  const scopes = new Set(Object.values(backend.parameters).map(d => d.scope));
   return tool(
       "compiler_capabilities",
       "Discover parameter domains, pass pipelines, editable heuristic files and optimization regions for this compiler. Search all available compiler stages by parameter name or help text. Use the returned keys directly in tune_parameters.",
@@ -36,7 +37,7 @@ export function capabilitiesTool(s: Session) {
         parent: Type.Optional(text),
         query: Type.Optional(Type.String()),
         scope: Type.Optional(
-            Type.String({minLength: 1, description: "Optional filter on the parameter catalog."})),
+            Type.Union([Type.Literal("all"), ...Array.from(scopes, scope => Type.Literal(scope))])),
         offset: Type.Optional(Type.Integer({minimum: 0})),
         limit: Type.Optional(Type.Integer({minimum: 1, maximum: 100}))
       }),
