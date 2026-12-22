@@ -1,6 +1,6 @@
 # Session and measurement
 
-The CLI binds the project's typed tools to one Pi session with sequential execution. The agent can inspect the project, compiler source and saved evidence. The session owns baseline selection, trial identifiers, budgets, scores and publication.
+The CLI binds the project's typed tools to one Pi session with sequential execution. For OpenAI Responses, Pi sends `strict: false` for Tailor tools so the model can omit optional arguments. Setting `compat.supportsStrictMode` to `false` in the provider configuration suppresses that field. The agent can inspect the project, compiler source and saved evidence. The session owns baseline selection, trial identifiers, budgets, scores and publication.
 
 The LLVM backend pins the selected checkout at its Git HEAD. Capability discovery and control builds use the Clang and tools built from a private snapshot of that commit. A patch builds from the same commit with the same native Release configuration. The unmodified toolchain is cached under `.deps/llvm` or `COMPILER_AGENT_LLVM_CACHE`; `CMAKE_BUILD_PARALLEL_LEVEL` sets build parallelism.
 

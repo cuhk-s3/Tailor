@@ -98,15 +98,23 @@ export async function launch(args: string[]) {
       disabledBuiltinExtensions: ["mcp", "codemode"],
     }
   });
-  const model =
-      v.model && services.modelRuntime.getModels().find(m => m.provider + "/" + m.id === v.model);
+  // Responses may enforce all fields when strict is omitted. Let Pi send strict:false
+  // for optional tool arguments unless the provider explicitly disables the field.
+  const {modelRuntime} = services;
+  const stream = modelRuntime.streamSimple.bind(modelRuntime);
+  modelRuntime.streamSimple = (model, context, options) => {
+    if (model.api === "openai-responses")
+      model = {...model, compat: {supportsStrictMode: true, ...model.compat}};
+    return stream(model, context, options);
+  };
+  const model = v.model && modelRuntime.getModels().find(m => m.provider + "/" + m.id === v.model);
   if (v.model && !model) throw new Error("unknown Pi model: " + v.model);
   const budget = s.budget;
   const closed = () => s.finished || (budget !== undefined && s.explorationComplete);
   if (budget) {
     // Keep background cache warming from competing with an experimental model request.
     services.settingsManager.getCacheWarmingMode = () => "off";
-    budget.attach(services.modelRuntime, closed);
+    budget.attach(modelRuntime, closed);
   }
   const runtime = await createAgentSessionRuntime(async target => {
     const result = await createAgentSessionFromServices({
