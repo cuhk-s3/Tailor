@@ -197,7 +197,7 @@ test("both tuning targets support manual and delegated search without source edi
       "call", {rationale: "test", request} as never, undefined, undefined, {} as never);
   assert.deepEqual(
       registry.map(t => t.name).filter(n => n.startsWith("tune_") || n.startsWith("change_")),
-      ["tune_parameters", "tune_pass_order", "change_heuristic", "change_optimization"]);
+      ["tune_parameters", "tune_pass_order", "change_policy", "change_optimization"]);
   const tuneParams = (request: unknown) => call("tune_parameters", request);
   await tuneParams({mode: "manual", settings: [{name: "regalloc", value: "basic"}]});
   await tuneParams({
@@ -297,7 +297,10 @@ test("both tuning targets support manual and delegated search without source edi
   assert.ok(plans.every(p => p.patch === "inherited"));
   assert.throws(() => backend.pipeline([{scope: "module", passes: ["extract-blocks"]}]));
   assert.equal(effectiveLevel("optimization", "tune_parameters"), "optimization");
-  assert.equal(effectiveLevel("tuning", "change_heuristic"), "heuristic");
+  assert.equal(effectiveLevel("tuning", "change_policy"), "policy");
+  assert.equal(effectiveLevel("policy", "tune_parameters"), "policy");
+  assert.equal(effectiveLevel("optimization", "change_policy"), "optimization");
+  assert.equal(effectiveLevel("heuristic", "tune_parameters"), "policy");
 });
 
 test(
@@ -324,8 +327,8 @@ test(
       });
       const diff = (file: string, a: number, b: number) =>
           `--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-int value = ${a};\n+int value = ${b};\n`;
-      const edit = await toolchain.change(base, {heuristic: "inlining"}, diff(cost, 1, 2));
-      const child = await toolchain.change(edit, {region: "back-end"}, diff(backendFile, 1, 3));
+      const edit = await toolchain.change(base, {regions: ["middle-end"]}, diff(cost, 1, 2));
+      const child = await toolchain.change(edit, {regions: ["back-end"]}, diff(backendFile, 1, 3));
       assert.ok(child.patch.includes(cost) && child.patch.includes(backendFile));
       const scope = {functionTarget: {file: "hot.c", symbol: "hot"}};
       const scoped =
@@ -335,83 +338,66 @@ test(
       assert.equal(scoped.pipeline, "default<O2>");
       assert.ok(scoped.patch.includes(cost));
       await assert.rejects(toolchain.change(scoped, scope, diff(cost, 2, 4)), /scope/);
-      const grandchild = await toolchain.change(child, {heuristic: "inlining"}, diff(cost, 2, 4));
+      const grandchild = await toolchain.change(child, {regions: ["middle-end"]}, diff(cost, 2, 4));
       assert.match(grandchild.patch, /int value = 4/);
       const repaired = await toolchain.change(
-          child, {heuristic: "inlining"}, diff(cost, 2, 4).replace("@@ -1 +1 @@", "@@ -7,2 +7,2 @@"));
+          child, {regions: ["middle-end"]},
+          diff(cost, 2, 4).replace("@@ -1 +1 @@", "@@ -7,2 +7,2 @@"));
       assert.equal(repaired.patch, grandchild.patch);
       const repeat = diff(cost, 1, 2)
                          .replace("+int value = 2;", "+int value = 2;\n+int value = 2;")
                          .replace("@@ -1 +1 @@", "@@ -1 +1,2 @@");
-      const ambiguous = await toolchain.change(base, {heuristic: "inlining"}, repeat);
+      const ambiguous = await toolchain.change(base, {regions: ["middle-end"]}, repeat);
       await assert.rejects(
           toolchain.change(
-              ambiguous, {heuristic: "inlining"},
+              ambiguous, {regions: ["middle-end"]},
               diff(cost, 2, 4).replace("@@ -1 +1 @@", "@@ -7,2 +7,2 @@")),
           /Retry the same change/);
       await assert.rejects(
-          toolchain.change(edit, {heuristic: "inlining"}, diff(backendFile, 1, 3)), /scope/);
-      await assert.rejects(
-          toolchain.change(edit, {region: "middle-end"}, diff(backendFile, 1, 3)), /scope/);
+          toolchain.change(edit, {regions: ["middle-end"]}, diff(backendFile, 1, 3)), /scope/);
       const add = (file: string) => `--- /dev/null\n+++ b/${file}\n@@ -0,0 +1 @@\n+int pass;\n`;
       assert.match(
-          (await toolchain.change(base, {region: "back-end"}, add("llvm/lib/CodeGen/New.cpp"))).patch,
+          (await toolchain.change(base, {regions: ["back-end"]}, add("llvm/lib/CodeGen/New.cpp")))
+              .patch,
           /New.cpp/);
-      await assert.rejects(
-          toolchain.change(base, {heuristic: "inlining"}, add("llvm/lib/Analysis/InlineAdvisor.cpp")),
-          /scope/);
+      const header = "llvm/include/llvm/CodeGen/RegAllocEvictionAdvisor.h";
+      const patch = diff(cost, 1, 2) + add(header);
+      const both = await toolchain.change(base, {regions: ["middle-end", "back-end"]}, patch);
+      assert.ok(both.patch.includes(header) && both.patch.includes(cost));
+      await assert.rejects(toolchain.change(base, {regions: ["middle-end"]}, patch), /scope/);
+      for (const path of ["llvm/lib/Analysis/notes.txt", "llvm/tools/opt/Main.cpp"])
+        await assert.rejects(toolchain.change(base, {regions: ["middle-end"]}, add(path)), /scope/);
       const rename = `diff --git a/${cost} b/${cost}.moved\nsimilarity index 100%\nrename from ${
           cost}\nrename to ${cost}.moved\n`;
-      await assert.rejects(toolchain.change(base, {heuristic: "inlining"}, rename), /scope/);
+      await assert.rejects(toolchain.change(base, {regions: ["middle-end"]}, rename), /scope/);
       assert.equal((await git("status", "--porcelain")).out, "");
     });
 
-test("function-scoped heuristic edits are checked against the selected parent", async t => {
-  const root = await mkdtemp(join(tmpdir(), "compiler-function-scope-"));
-  t.after(() => rm(root, {recursive: true, force: true}));
-  const file = "llvm/lib/Target/X86/X86InstrInfo.cpp";
-  const symbol = "X86InstrInfo::getOutliningCandidateInfo";
-  const source = `// A comment can contain a fake brace } or a declaration.
-int ${symbol}(int cost) {
-  return cost;
-}
-int neighbor() { return 1; }
-`;
-  const write = (value: string) => writeFile(join(root, file), value);
-  const git = (...args: string[]) => command(["git", "-C", root, ...args]);
-  await mkdir(dirname(join(root, file)), {recursive: true});
-  await write(source);
-  await git("init", "-q");
-  await git("add", ".");
-  await git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "-qm", "source");
-  const b = llvmBackend({
-    executable: "clang",
-    version: "fixture",
-    source: root,
-    revision: (await git("rev-parse", "HEAD")).out.trim()
-  });
-  const key = "x86-outlining-cost", scope = {heuristic: key};
-  assert.equal(b.heuristicFunctions?.[key], symbol);
-  const parentSource = source.replace("return 1;", "return 2;");
-  await write(parentSource);
-  const neighbor = (await git("diff")).out;
-  await assert.rejects(b.change(base, scope, neighbor), /Outside selected heuristic function body/);
-  const parent = await b.change(base, {region: "back-end"}, neighbor);
-  await git("add", ".");
-  const changed = parentSource.replace("return cost;", "if (cost > 1) { return 2; }\n  return cost;");
-  await write(changed);
-  const allowed = await b.change(parent, scope, (await git("diff")).out);
-  assert.match(allowed.patch, /if \(cost > 1\)/);
-  assert.match(allowed.patch, /return 2;/);
-  for (const invalid
-           of [changed.replace("return 2; }\n", "return 3; }\n")
-                   .replace("int neighbor()", "long neighbor()"),
-               changed.replace("int cost)", "long cost)"),
-               changed.replace("return cost;", "#define EXTERNAL_EFFECT 1\n  return cost;")]) {
-    await write(invalid);
-    await assert.rejects(
-        b.change(parent, scope, (await git("diff")).out), /Outside selected heuristic function body/);
+test("policy modes share optional parameter declarations and search", () => {
+  const tools = compilerTools({backend} as Session);
+  const schema = tools.find(t => t.name === "change_policy")!.parameters;
+  const proposal = {
+    policy: "address-use",
+    regions: ["back-end"],
+    rationale: "protect address operands",
+    invariant: "preserve legal register classes",
+    diff: "patch"
+  };
+  for (const mode of ["decision", "heuristic"]) {
+    const fixed = {...proposal, mode};
+    assert.ok(Value.Check(schema, fixed));
+    const parameters = [{name: "factor", defaultValue: 0.65}];
+    const space = [{name: "factor", values: [0.25, 0.65, 1]}];
+    assert.ok(Value.Check(schema, {...fixed, parameters}));
+    assert.ok(Value.Check(schema, {...fixed, parameters, search: {tuner: "grid", space}}));
+    assert.ok(
+        Value.Check(schema, {...fixed, parameters, search: {tuner: "optuna", budget: 2, space}}));
+    assert.ok(!Value.Check(schema, {...fixed, search: {tuner: "optuna", space}}));
   }
+  assert.equal(Value.Check(schema, proposal), false);
+  assert.ok(!Value.Check(schema, {...proposal, mode: "hybrid"}));
+  assert.ok(!Value.Check(schema, {...proposal, mode: "decision", regions: []}));
+  assert.ok(!Value.Check(schema, {...proposal, mode: "decision", regions: ["frontend"]}));
 });
 
 test("Optuna receives measured scores and pruned trials", async t => {

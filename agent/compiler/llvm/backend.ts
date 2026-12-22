@@ -3,10 +3,10 @@ import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 
-import {type CustomizationBackend, type Domain, type Frontend, IncompatibleParameters, type ParameterSettings, type Region, type Setup, type Toolchain, validateValue} from "../customization.ts";
+import {type CustomizationBackend, type Domain, type Frontend, IncompatibleParameters, type ParameterSettings, type ParameterExposure, type Plan, type Region, type Setup, type Toolchain, validateValue} from "../customization.ts";
 
 import {discover} from "./build.ts";
-import {measure} from "./evaluate.ts";
+import {measure, prepareCompiler} from "./evaluate.ts";
 import {parameterArgs, parseOptions} from "./options.ts";
 import {command, CommandError} from "./process.ts";
 import {collectProfile} from "./profile.ts";
@@ -34,27 +34,6 @@ const supportedPasses: Record < string, string[] >= {
   ],
   loop: loops,
   "loop-mssa": [...loops, "licm"],
-};
-const costFunctions = {
-  "x86-outlining-cost":
-      {file: "llvm/lib/Target/X86/X86InstrInfo.cpp", symbol: "X86InstrInfo::getOutliningCandidateInfo"},
-  "ir-outlining-cost":
-      {file: "llvm/lib/Transforms/IPO/IROutliner.cpp", symbol: "IROutliner::findCostBenefit"},
-  "spill-weight":
-      {file: "llvm/lib/CodeGen/CalcSpillWeights.cpp", symbol: "VirtRegAuxInfo::weightCalcHelper"}
-};
-const heuristicFunctions: Record<string, string> =
-    Object.fromEntries(Object.entries(costFunctions).map(([name, entry]) => [name, entry.symbol]));
-const heuristics: Record < string, string[] >= {
-  ...Object.fromEntries(Object.entries(costFunctions).map(([name, entry]) => [name, [entry.file]])),
-  inlining: ["llvm/lib/Analysis/InlineCost.cpp", "llvm/lib/Analysis/InlineAdvisor.cpp"],
-  "allocation-priority": ["llvm/lib/CodeGen/RegAllocPriorityAdvisor.cpp"],
-  eviction: ["llvm/lib/CodeGen/RegAllocEvictionAdvisor.cpp"],
-  "target-cost": [
-    "llvm/include/llvm/CodeGen/BasicTTIImpl.h", "llvm/lib/Target/AArch64/AArch64TargetTransformInfo.cpp",
-    "llvm/lib/Target/X86/X86TargetTransformInfo.cpp",
-    "llvm/lib/Target/RISCV/RISCVTargetTransformInfo.cpp"
-  ],
 };
 const regions: Record < Region, string[] >= {
   "middle-end": [
@@ -189,17 +168,42 @@ async function optionCatalog(compiler: Toolchain) {
 export function llvmBackend(
     compiler: Toolchain, parameters: Record<string, Domain> = {},
     passes = supportedPasses): CustomizationBackend {
-  // The default check leaves a complete compiler even on hosts without incremental LLVM builds.
   const rust = compiler.frontend?.kind === "rustc" ? compiler.frontend : undefined;
-  const tuningHeuristics = compiler.frontend?.kind === "triton" ? {
-    inlining: heuristics.inlining,
-    "ir-outlining-cost": heuristics["ir-outlining-cost"],
-    "target-cost": [
-      "llvm/include/llvm/CodeGen/BasicTTIImpl.h", "llvm/lib/Target/NVPTX/NVPTXTargetTransformInfo.cpp"
-    ]
-  } as Record<string, string[]>:
-                                                                  heuristics;
   const prepared = new WeakMap<Setup, Map<string, string>>();
+  function remember(setup: Setup, patch: string, clang: string) {
+    const cache = prepared.get(setup) ?? new Map<string, string>();
+    cache.set(patch, clang);
+    prepared.set(setup, cache);
+  }
+  function checkOptions(parent: Plan, options: ParameterExposure["options"]) {
+    const existing = {...parameters, ...parent.exposedParameters};
+    const names = new Set<string>();
+    for (const {name} of options) {
+      if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name) || Object.hasOwn(existing, name) ||
+          names.has(name))
+        throw new Error("Expected a distinct new LLVM option: " + name);
+      names.add(name);
+    }
+  }
+  async function discoverOptions(
+      plan: Plan, options: ParameterExposure["options"], clang: string, directory: string,
+      signal?: AbortSignal) {
+    const exposedParameters = {...plan.exposedParameters};
+    const probe = join(directory, "option-probe");
+    await mkdir(probe);
+    // Redirect complete hidden help to a file because the process transcript is bounded.
+    const helpFile = join(directory, "options.log");
+    await isolated(llvmHelp(compiler, clang), probe, probe, helpFile, signal);
+    const catalog = parseOptions("llvm", await readFile(helpFile, "utf8"));
+    const defaults: Record<string, number|boolean> = {};
+    for (const {name, defaultValue} of options) {
+      const domain = catalog[name];
+      if (!domain) throw new Error("Patched compiler did not advertise LLVM option: " + name);
+      exposedParameters[name] = domain;
+      defaults[name] = defaultValue;
+    }
+    return {plan: {...plan, exposedParameters}, defaults};
+  }
   return {
     name: compiler.frontend ? compiler.frontend.kind + "/LLVM" : "LLVM",
     analysis: llvmAnalysis,
@@ -208,47 +212,38 @@ export function llvmBackend(
     measure(setup, plan, directory, control, signal) {
       return measure(setup, plan, directory, control, signal, prepared.get(setup)?.get(plan.patch));
     },
+    async preparePolicy(setup, plan, options, directory, signal) {
+      checkOptions(plan, options);
+      const clang = prepared.get(setup)?.get(plan.patch) ??
+          await prepareCompiler(setup, plan, directory, signal);
+      remember(setup, plan.patch, clang);
+      if (!options.length) return plan;
+      const configured = await discoverOptions(plan, options, clang, directory, signal);
+      return this.configure(configured.plan, configured.defaults);
+    },
     async exposeParameters(setup, parent, exposure, directory, control, signal) {
-      const existing = {...parameters, ...parent.exposedParameters};
-      const names = new Set<string>();
-      for (const {name} of exposure.options) {
-        if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name) || Object.hasOwn(existing, name) || names.has(name))
-          throw new Error("Expected a distinct new LLVM option: " + name);
-        names.add(name);
-      }
+      checkOptions(parent, exposure.options);
       const patch = await scopedDiff(
           compiler, parent.patch, exposure.diff,
           (path, created) => !created && exposure.files.includes(path) &&
               /^llvm\/(lib|include)\/.*\.(cpp|h|inc)$/.test(path),
           signal);
-      const plan = {...parent, patch, exposedParameters: {...parent.exposedParameters}};
-      const result = await measure(setup, plan, directory, control, signal);
+      const parentWithPatch = {...parent, patch};
+      const result = await measure(setup, parentWithPatch, directory, control, signal);
       const clang =
           join(directory, "candidate/compile/llvm-build/bin", compiler.frontend ? "opt" : "clang");
-      const probe = join(directory, "option-probe");
-      await mkdir(probe);
-      // Redirect complete hidden help to a file because the process transcript is bounded.
-      const helpFile = join(directory, "options.log");
-      await isolated(llvmHelp(compiler, clang), probe, probe, helpFile, signal);
-      const catalog = parseOptions("llvm", await readFile(helpFile, "utf8"));
-      const defaults: Record<string, number|boolean> = {};
-      for (const {name, defaultValue} of exposure.options) {
-        const domain = catalog[name];
-        if (!domain) throw new Error("Patched compiler did not advertise LLVM option: " + name);
-        plan.exposedParameters[name] = domain;
-        defaults[name] = defaultValue;
-      }
+      const configured =
+          await discoverOptions(parentWithPatch, exposure.options, clang, directory, signal);
       const explicit = join(directory, "explicit-defaults");
       await mkdir(explicit);
-      const withDefaults =
-          await measure(setup, this.configure(plan, defaults), explicit, control, signal, clang);
+      const withDefaults = await measure(
+          setup, this.configure(configured.plan, configured.defaults), explicit, control, signal,
+          clang);
       if (setup.objective === "code-size" && result.candidate !== withDefaults.candidate)
         throw new Error(
             "Explicit option defaults changed the text size compared with the unset options");
-      const cache = prepared.get(setup) ?? new Map<string, string>();
-      cache.set(patch, clang);
-      prepared.set(setup, cache);
-      return {plan, result};
+      remember(setup, patch, clang);
+      return {plan: configured.plan, result};
     },
     baseline: objective => ({
       level: "baseline",
@@ -259,9 +254,6 @@ export function llvmBackend(
     }),
     parameters,
     passes,
-    heuristics: tuningHeuristics,
-    heuristicFunctions: Object.fromEntries(
-        Object.entries(heuristicFunctions).filter(([name]) => Object.hasOwn(tuningHeuristics, name))),
     regions,
     configure(parent, values, files) {
       if (!Object.keys(values).length) throw new Error("Supply at least one parameter");
@@ -317,18 +309,15 @@ export function llvmBackend(
           .join(",");
     },
     async change(parent, scope, delta, signal) {
-      if ("heuristic" in scope && !Object.hasOwn(tuningHeuristics, scope.heuristic))
-        throw new Error("Unknown heuristic");
       if ("functionTarget" in scope && rust)
         throw new Error("Rust file overrides target crate roots; this driver does not capture per-function pass traces");
       const patch = await scopedDiff(compiler, parent.patch, delta, (path, addOrDelete) => {
         if ("functionTarget" in scope)
           return !addOrDelete && path === "llvm/lib/Passes/PassBuilderPipelines.cpp";
-        if ("heuristic" in scope)
-          return !addOrDelete && tuningHeuristics[scope.heuristic].includes(path);
-        return regions[scope.region].some(prefix => path.startsWith(prefix)) &&
+        return scope.regions.some(
+                   region => regions[region].some(prefix => path.startsWith(prefix))) &&
             /(?:\.(?:cpp|c|h|hpp|inc|td|def)|\/CMakeLists\.txt)$/.test(path);
-      }, signal, "heuristic" in scope ? heuristicFunctions[scope.heuristic] : undefined);
+      }, signal);
       if ("functionTarget" in scope) {
         const {file, symbol} = scope.functionTarget;
         const previous = parent.functionTargets ?? {};

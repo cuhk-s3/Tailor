@@ -32,7 +32,7 @@ export function capabilitiesTool(s: Session) {
   const scopes = new Set(Object.values(backend.parameters).map(d => d.scope));
   return tool(
       "compiler_capabilities",
-      "Discover parameter domains, pass pipelines, editable heuristic files and optimization regions for this compiler. Search all available compiler stages by parameter name or help text. Use the returned keys directly in tune_parameters.",
+      "Discover parameter domains, pass pipelines, source regions for policy and optimization changes for this compiler. Search all available compiler stages by parameter name or help text. Use the returned keys directly in tune_parameters.",
       Type.Object({
         parent: Type.Optional(text),
         query: Type.Optional(Type.String()),
@@ -45,8 +45,6 @@ export function capabilitiesTool(s: Session) {
         return {
           ...searchParameters(s, query, limit, parent, scope, offset),
           passes: backend.passes,
-          heuristics: backend.heuristics,
-          heuristicFunctions: backend.heuristicFunctions,
           regions: backend.regions
         };
       });

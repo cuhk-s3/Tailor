@@ -6,12 +6,12 @@ Tailor specializes a compiler for a given project to reduce execution time or co
 
 1. **Shared context across compiler stages.** A middle-end pass makes its decision before the back end emits machine code. A vectorizer, for instance, can estimate register pressure, but the resulting spills become observable only after register allocation. Tailor relates optimization remarks across stages by function and source location. The agent can compare measured builds, inspect the machine code and use the findings to revise an upstream decision. It records findings and evidence references in `shared-context.md`. [Cross-stage analysis](docs/implementations/analysis.md)
 
-2. **Project-specific heuristics.** General-purpose compilers encode expert judgment in thresholds and cost models that must serve many workloads. Even a target-specific model that sums instruction costs at the IR level can miss operations that fuse during lowering. Tailor can specialize a decision rule for one project and evaluate it against the unmodified compiler on the same workload. [LLVM Developers’ Meeting, *Instruction Cost Modelling: Can we do better?*](https://llvm.org/devmtg/2025-10/slides/technical_talks/hickey.pdf)
+2. **Project-specific policies.** General-purpose compilers encode expert judgment in thresholds and cost models that must serve many workloads. Even a target-specific model that sums instruction costs at the IR level can miss operations that fuse during lowering. Tailor can specialize a decision rule for one project and evaluate it against the unmodified compiler on the same workload. [LLVM Developers’ Meeting, *Instruction Cost Modelling: Can we do better?*](https://llvm.org/devmtg/2025-10/slides/technical_talks/hickey.pdf)
 
 ## Methods
 
 * **Parameter and pass tuning** searches compiler option values and pass sequences. Hardcoded parameters can be exposed for search.
-* **Heuristic changes** revise the rule or cost model that ranks legal alternatives.
+* **Policy changes** revise how the compiler ranks legal actions or chooses one directly. A policy can expose parameters for search.
 * **Transformation changes** modify the implementation of a middle-end optimization or back-end lowering.
 
 Experiments can target the **project**, a **source file** or a **function**. Parameters can be shared across files or tuned independently. Pass changes and compiler source edits can target a named function. CPU samples identify hot functions for runtime optimization, and text-symbol sizes identify large functions for size optimization. The session evaluates each candidate against the whole-project objective and independently rebuilds and validates the selected compiler.

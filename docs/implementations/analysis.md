@@ -38,7 +38,7 @@ For example, to investigate a change in loop expansion, supply the two report ID
 {"current":"report-current","symbol":"scan","reference":"report-earlier","query":"unroll"}
 ```
 
-The free-text query searches remark fields and arguments across both builds. A hit brings in other remarks at the same exact debug location. The tool also searches the compiler catalog for parameters, passes and heuristic names or files using the same text. These matches suggest possible controls. Check the compiler source to determine which decisions they affect.
+The free-text query searches remark fields and arguments across both builds. A hit brings in other remarks at the same exact debug location. The tool also searches the compiler catalog for parameters and passes using the same text. These matches suggest possible controls. Check the compiler source to determine which decisions they affect.
 
 Use `location` to narrow the remarks to a recorded file, line and column. Each row identifies the stage and counts identical records on each side. Changed locations appear first. Use `offset` to page through the results. Remarks without a location can match a query directly. A common source position can cover several operations, including inlined copies. It cannot establish which IR value became a particular machine instruction.
 

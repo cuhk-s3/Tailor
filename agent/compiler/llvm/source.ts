@@ -1,4 +1,3 @@
-import {checkFunctionEdit} from "./function-scope.ts";
 import {mkdtemp, rm} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
@@ -47,8 +46,7 @@ async function repairHeaders(diff: string, readParent: (file: string) => Promise
 // Compare two actual Git trees so renames, deletes and quoted paths receive the same scope checks.
 export async function scopedDiff(
     compiler: Toolchain, parent: string, delta: string,
-    allowed: (path: string, createdOrDeleted: boolean) => boolean, signal?: AbortSignal,
-    functionName?: string) {
+    allowed: (path: string, createdOrDeleted: boolean) => boolean, signal?: AbortSignal) {
   const source = compiler.snapshot ?? compiler.source;
   if (!source || !compiler.revision) throw new Error("A matching compiler source checkout is required");
   if (!delta.trim() || delta.length > 1_000_000)
@@ -99,15 +97,6 @@ export async function scopedDiff(
       const path = records[i + 1];
       if (!header || !allowed(path, header[3] !== "M"))
         throw new Error("Outside selected source scope: " + path);
-      if (functionName) {
-        const readBlob = async (rev: string) => {
-          const args = ["git", "--git-dir", dir, "cat-file", "blob", rev + ":" + path];
-          const {out} = await command(args, {env, signal, captureLimit: Infinity});
-          return out;
-        };
-        const [original, edited] = await Promise.all([readBlob(before), readBlob("")]);
-        await checkFunctionEdit(original, edited, functionName);
-      }
     }
     const diff = (await git([
                    "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--binary",

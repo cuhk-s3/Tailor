@@ -45,12 +45,8 @@ function present(s: Session, view: ReportView, query?: string) {
     ...result,
     controls: {
       ...searchParameters(s, query, 10),
-      passes:
-          Object.entries(s.backend.passes)
-              .flatMap(([scope, passes]) => passes.filter(matches).map(pass => ({scope, pass}))),
-      heuristics:
-          Object.fromEntries(Object.entries(s.backend.heuristics)
-                                 .filter(([name, files]) => matches(name) || files.some(matches)))
+      passes: Object.entries(s.backend.passes)
+                  .flatMap(([scope, passes]) => passes.filter(matches).map(pass => ({scope, pass})))
     }
   };
 }

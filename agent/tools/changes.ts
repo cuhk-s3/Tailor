@@ -1,7 +1,9 @@
 import {Type, type Static} from "typebox";
 import type {Session} from "../session.ts";
 import {common, text, tool} from "./definition.ts";
+import {declarations, policySearch, policyStrategy} from "./tuning/tools.ts";
 
+const region = Type.Union([Type.Literal("middle-end"), Type.Literal("back-end")]);
 const target = Type.Union(
     [
       Type.Object({scope: Type.Literal("project")}, {additionalProperties: false}),
@@ -34,19 +36,30 @@ const proposal = {
 export function sourceTools(s: Session) {
   return [
     tool(
-        "change_heuristic",
-        "Implement a full decision rule for the observed opportunity. Combine the relevant decision features, profitability terms and affected cases within the selected heuristic scope. Check compiler_capabilities for file and function-body limits. A hardcoded decision may motivate a new feature, formula or branch. Use expose_parameters and tune_parameters when only its constant value should vary. State the invariant and expected effect.",
-        Type.Object({...proposal, heuristic: text}),
+        "change_policy",
+        "Choose among legal actions. Use heuristic for scoring, features or ranking and decision for specific choices. Name the policy and patch the declared compiler regions, including Advisor interfaces if needed. Declare new CLI parameters with defaults. Optional search combines new and existing parameters in one trial.",
+        Type.Object({
+          ...proposal,
+          mode: Type.Union([Type.Literal("heuristic"), Type.Literal("decision")]),
+          policy: text,
+          regions: Type.Array(region, {minItems: 1, uniqueItems: true}),
+          parameters: Type.Optional(declarations),
+          search: Type.Optional(policySearch)
+        }),
         async (p, signal) => s.experiment(
-            "change_heuristic", await sourceProposal(s, p),
-            {scope: {heuristic: p.heuristic}, diff: p.diff}, signal)),
+            "change_policy", await sourceProposal(s, p), {
+              scope: {regions: p.regions},
+              diff: p.diff,
+              parameters: p.parameters,
+              strategy: p.search && policyStrategy(s, p.search, signal)
+            },
+            signal)),
     tool(
         "change_optimization",
         "Implement the full transformation or lowering hypothesis in the selected region. Cover the related patterns, legality conditions and code-generation changes together, and identify the project checks that exercise them.",
-        Type.Object(
-            {...proposal, region: Type.Union([Type.Literal("middle-end"), Type.Literal("back-end")])}),
+        Type.Object({...proposal, region}),
         async (p, signal) => s.experiment(
             "change_optimization", await sourceProposal(s, p),
-            {scope: {region: p.region}, diff: p.diff}, signal)),
+            {scope: {regions: [p.region]}, diff: p.diff}, signal)),
   ];
 }

@@ -53,12 +53,16 @@ export interface Measurement {
 }
 
 export class Rejected extends Error {}
-export type Method = "tune_parameters"|"tune_pass_order"|"change_heuristic"|"change_optimization";
-export type Level = "baseline"|"tuning"|"heuristic"|"optimization";
-const levels: Level[] = ["baseline", "tuning", "heuristic", "optimization"];
-export function effectiveLevel(parent: Level, method: Method): Level {
+export type Method = "tune_parameters"|"tune_pass_order"|"change_policy"|"change_optimization";
+export type Level = "baseline"|"tuning"|"policy"|"optimization";
+const levels: Level[] = ["baseline", "tuning", "policy", "optimization"];
+export function effectiveLevel(
+    parent: Level|"heuristic", method: Method|"change_heuristic"): Level {
+  // Legacy experiment records use "heuristic" for this level.
+  if (parent === "heuristic") parent = "policy";
+  if (method === "change_heuristic") method = "change_policy";
   const change = method === "change_optimization" ? "optimization" :
-      method === "change_heuristic"               ? "heuristic" :
+      method === "change_policy"                  ? "policy" :
                                                     "tuning";
   return levels[Math.max(levels.indexOf(parent), levels.indexOf(change))];
 }
@@ -70,8 +74,8 @@ export interface Stage {
 }
 export type Region = "middle-end"|"back-end";
 export type Scope = {
-  heuristic: string
-}|{region: Region}|{functionTarget: {file: string; symbol: string}};
+  regions: Region[]
+}|{functionTarget: {file: string; symbol: string}};
 export interface Domain {
   scope: string;
   syntax: string;
@@ -97,8 +101,9 @@ export interface CustomizationBackend {
       Promise<Measurement>;
   parameters: Record<string, Domain>;
   passes: Record<string, string[]>;
-  heuristics: Record<string, string[]>;
-  heuristicFunctions?: Record<string, string>;
+  preparePolicy(
+      setup: Setup, plan: Plan, options: ParameterExposure["options"], directory: string,
+      signal?: AbortSignal): Promise<Plan>;
   regions: Record<Region, string[]>;
   configure(parent: Plan, values: Record<string, ParameterValue>, files?: string[]): Plan;
   pipeline(stages: Stage[]): string;

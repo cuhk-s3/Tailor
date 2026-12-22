@@ -236,6 +236,8 @@ export class Session {
   }
   async experiment(method: Method, p: Experiment, proposal: Strategy|{
     scope: Scope;
+    parameters?: ParameterExposure["options"];
+    strategy?: Strategy;
     diff: string
   }, signal?: AbortSignal) {
     return this.exclusive(async () => {
@@ -244,16 +246,10 @@ export class Session {
       this.analysis.validate(p.evidence);
       await this.analysis.checkFeedback(p.feedback);
       const parent = p.parent && p.parent !== "baseline" ? this.candidate(p.parent) : this.control;
-      const plan = structuredClone(parent.plan);
-      let strategy: Strategy;
-      if (typeof proposal === "function") {
-        strategy = proposal;
-      } else {
-        const changed = await this.backend.change(plan, proposal.scope, proposal.diff, signal);
-        strategy = async (_parent, sample) => {
-          await sample(changed);
-        };
-      }
+      let plan = structuredClone(parent.plan);
+      if (typeof proposal !== "function")
+        plan = await this.backend.change(plan, proposal.scope, proposal.diff, signal);
+      const strategy = typeof proposal === "function" ? proposal : proposal.strategy;
       const historyFile = join(this.options.work, "candidates.json");
       let row = this.history.find(
           t => t.status === "blocked" && t.method === method &&
@@ -279,7 +275,10 @@ export class Session {
       const setup = this.setup, control = this.control;
       let warning;
       try {
-        warning = await strategy(plan, async plan => {
+        if (typeof proposal !== "function" && (proposal.parameters || strategy))
+          plan =
+              await this.backend.preparePolicy(setup, plan, proposal.parameters ?? [], dir, signal);
+        const sample: Sample = async plan => {
           plan = {...plan, level: row.level};
           signal?.throwIfAborted();
           const sampleDir = join(dir, "sample-" + (++row.samples));
@@ -307,10 +306,18 @@ export class Session {
           } finally {
             await save(historyFile, this.history);
           }
-        }, dir);
+        };
+        if (strategy)
+          warning = await strategy(plan, sample, dir);
+        else
+          await sample(plan);
         row.status = winner ? "completed" : "failed";
       } catch (e) {
         row.status = row.counted ? "partial" : "blocked";
+        if (e instanceof Rejected) {
+          row.counted = true;
+          row.status = "failed";
+        }
         row.error = String(e);
       }
       if (winner) {

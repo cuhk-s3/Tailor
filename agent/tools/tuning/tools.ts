@@ -56,7 +56,8 @@ const dimension = Type.Union([
       closed),
 ]);
 const space = Type.Array(dimension, {minItems: 1});
-const declarations = Type.Array(
+export const policySearch = Type.Union([...automatic({space})]);
+export const declarations = Type.Array(
     Type.Object({name: text, defaultValue: Type.Union([Type.Number(), Type.Boolean()])}, closed),
     {minItems: 1});
 const pipelineTarget = Type.Optional(Type.Union([
@@ -228,6 +229,15 @@ function searchStrategy(
       }
       return sample(plan);
     }, signal, pipelines);
+  };
+}
+
+export function policyStrategy(
+    s: Session, search: Static<typeof policySearch>, signal?: AbortSignal): Strategy {
+  return async (plan, sample, dir) => {
+    const domains = {...s.backend.parameters, ...plan.exposedParameters};
+    const {axes, configure} = await parameterSearch(s, domains, search.space);
+    return searchStrategy(search, axes, configure, signal)(plan, sample, dir);
   };
 }
 

@@ -54,15 +54,36 @@ For driver and frontend switches, true emits the named switch and false omits it
 
 Pass-order tuning uses a separate catalog of production passes. The backend probes default pipeline aliases with the selected opt. When supported, `instcombine<no-verify-fixpoint>` permits a bounded InstCombine run to finish before convergence; IR verification still runs after each pass. The driver emits frontend bitcode, runs the selected pipeline with verification after each pass, then emits native objects using Clang's target options. Pass ordering covers ordinary native object jobs. A legal pass can still expose a compiler bug, and IR verification checks structure rather than program equivalence.
 
-## Heuristic changes
+## Policy changes
 
-Use `change_heuristic` to revise how existing legal alternatives are ranked. The LLVM scopes cover inlining, live-interval priority, eviction, target cost estimates, X86 and IR outlining costs, and spill weights. For example, the `eviction` scope admits modifications to the existing RegAllocEvictionAdvisor.cpp. Changing a hardcoded ranking formula or introducing a new conditional threshold belongs here. Exposing an existing scalar for a value search belongs in tuning. The request names the heuristic, describes the invariant it relies on and supplies an incremental source diff.
+Use `change_policy` to choose among legal actions. Name the `policy`, declare one or both compiler `regions` from `compiler_capabilities` and explain the invariant the patch preserves. The required `mode` records the intent of the change. Both modes use the same source and measurement path.
 
-The backend applies the parent diff and then the proposed change in a private Git index against the compiler's pinned revision. When Git rejects a text edit to one existing file, the backend can correct hunk coordinates and counts if each old fragment matches the parent exactly once. If the edit still fails, the agent receives the Git error and can inspect the source and resubmit before the session allocates a trial ID or spends a round. The backend checks every added, modified and deleted path against the actual parent tree. Heuristic changes admit content edits to existing allowlisted regular files only. For the three outlining-cost and spill-weight scopes, `compiler_capabilities.heuristicFunctions` names the permitted C++ function. The backend parses the parent and patched source and checks that the signature and all text outside the function body match. Changes to neighboring legality checks, instruction rewriting or new helpers outside the body require a separate optimization proposal. The agent and reviewer must still check that the edited decision preserves legality.
+* `heuristic` changes features, scores or ranking. For example, adjust the estimated cost of evicting a live interval.
+* `decision` selects an action directly. For example, extend an LLVM Advisor to prefer a legal eviction in a specific function. Preserve allocator state and progress guarantees.
+
+The patch can introduce LLVM options. Declare each new option in `parameters` with a numeric or boolean default. The backend builds the patched compiler, checks its hidden help for the declared names and passes the defaults explicitly. Without `search`, the session measures one configuration.
+
+An optional `search` can combine new options with existing ones. For example, these fields explore a new cost multiplier and an existing threshold together.
+
+```json
+{
+  "parameters": [{"name":"project-cost-factor","defaultValue":1}],
+  "search": {"tuner":"grid","space":[
+    {"name":"project-cost-factor","values":[0.65,1,1.25]},
+    {"name":"inline-threshold","values":[100,200]}
+  ]}
+}
+```
+
+The search uses the same Grid and Optuna rules as parameter tuning. Samples share a compiler build and count as one experiment round. Descendants of the winning sample inherit its patch, parameter values and option catalog. Sibling branches keep their own catalogs.
 
 ## Optimization changes
 
 Use `change_optimization` with `region` set to `middle-end` or `back-end`. The chosen region admits changes to implementation, headers, pass registration and accompanying build or TableGen files under its listed roots. This level can add or remove files and change transformations, lowering or emitted code. Cross-region work composes through successive parent candidates.
+
+## Source scope and validation
+
+The backend applies the parent diff and the proposed change in a private Git index against the pinned compiler revision. It checks every added, modified and deleted path against the declared regions. For a text edit to one existing file, the backend can correct hunk coordinates and counts if each old fragment matches the parent exactly once. A rejected patch returns an error before the session allocates a trial ID or spends a round.
 
 Both source tools accept an optional project-code target. A file target names measured translation units. A function target names one file and linkage symbol. The patch implements the matching guard. The session checks file membership and records the declared target in the experiment history. Inspect emitted code to verify the reach of the change.
 
