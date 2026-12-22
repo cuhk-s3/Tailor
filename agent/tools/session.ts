@@ -10,10 +10,12 @@ export function sessionTools(s: Session) {
         Type.Object({}), async () => s.status()),
     tool(
         "inspect",
-        "List a directory or read a file. Area is project, compiler, or evidence (run artifacts including inputs). Offset counts bytes for files and entries for directories.",
+        "List a directory or read a file. Areas include project, compiler, evidence (run artifacts including inputs) and skills (optional method guides). Offset counts bytes for files and entries for directories.",
         Type.Object({
-          area: Type.Union(
-              [Type.Literal("project"), Type.Literal("evidence"), Type.Literal("compiler")]),
+          area: Type.Union([
+            Type.Literal("project"), Type.Literal("evidence"), Type.Literal("compiler"),
+            Type.Literal("skills")
+          ]),
           path: Type.String(),
           offset: Type.Optional(Type.Integer({minimum: 0}))
         }),

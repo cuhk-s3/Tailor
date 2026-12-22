@@ -409,6 +409,7 @@ export class Session {
   }
   async inspect(area: string, path: string, offset = 0) {
     const base = ({
+      skills: resolve(import.meta.dirname, "../docs/implementations/skills"),
       project: this.options.project,
       evidence: this.options.work,
       compiler: this.compiler.snapshot ?? this.compiler.source

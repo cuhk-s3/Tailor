@@ -2,6 +2,8 @@
 
 The CLI binds the project's typed tools to one Pi session with sequential execution. For OpenAI Responses, Pi sends `strict: false` for Tailor tools so the model can omit optional arguments. Setting `compat.supportsStrictMode` to `false` in the provider configuration suppresses that field. The agent can inspect the project, compiler source and saved evidence. The session owns baseline selection, trial identifiers, budgets, scores and publication.
 
+The system prompt introduces the three customization levels and lists the [method skills](skills). The agent can read a skill before or after establishing the baseline with `inspect`, for example `{"area":"skills","path":"change_policy.md"}`. Reading is optional and uses no experiment round. Only the requested text enters the conversation.
+
 The LLVM backend pins the selected checkout at its Git HEAD. Capability discovery and control builds use the Clang and tools built from a private snapshot of that commit. A patch builds from the same commit with the same native Release configuration. The unmodified toolchain is cached under `.deps/llvm` or `COMPILER_AGENT_LLVM_CACHE`; `CMAKE_BUILD_PARALLEL_LEVEL` sets build parallelism.
 
 The baseline freezes the project, compiler and recipe after a successful build, correctness checks and measurement. Build, test and benchmark commands are argument arrays launched from the project directory. Build recipes reference {project}, {build}, {compiler} and {cxx}. Each compiler wrapper inserts the selected optimization settings into Clang's arguments. For a CMake build, set CMAKE_C_COMPILER and CMAKE_CXX_COMPILER to the corresponding wrappers.

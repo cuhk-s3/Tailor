@@ -27,6 +27,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
         benchmark: ["{build}/app"]
       }
     ],
+    ["inspect", {area: "skills", path: "tune_pass_order.md"}],
     ["rank_functions", {}],
     ["compiler_capabilities", {parent: "baseline", scope: "all", query: "inline"}],
     ["finish", {}],
@@ -144,7 +145,9 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.ok(advertised.has("tune_pass_order"));
   assert.ok(advertised.has("rank_functions"));
   assert.ok(!advertised.has("query_functions"));
-  assert.match(initialInstructions, /request\.target\.symbol/);
+  for (const file of await readdir("docs/implementations/skills"))
+    assert.ok(initialInstructions.includes(file), file);
+  assert.doesNotMatch(initialInstructions, /request\.target\.symbol/);
   assert.doesNotMatch(
       initialInstructions,
       /deflate\.c|longest_match|cold initialization code|instcombine<no-verify-fixpoint>/i);
@@ -154,6 +157,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.match(trace, /"role":"toolResult"/);
   assert.match(trace, /"name":"write_shared_context"/);
   assert.match(trace, /"name":"rank_functions"/);
+  assert.match(trace, /request\.target\.symbol/);
   assert.match(trace, /"matchingUnits":/);
   const result = trace.split("\n")
                      .filter(Boolean)
