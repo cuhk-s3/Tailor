@@ -10,7 +10,7 @@ Tailor specializes a compiler for a given project to reduce execution time or co
 
 ## Methods
 
-The agent starts with an overview and can read [method skills](docs/implementations/skills) as needed. See [compiler customization](docs/implementations/search.md) for the search and source editing rules.
+The agent starts with an overview and can read [method skills](skills) as needed. See [compiler customization](docs/implementations/search.md) for the search and source editing rules.
 
 * **Parameter and pass tuning** searches compiler option values and pass sequences. Hardcoded parameters can be exposed for search.
 * **Policy changes** revise how the compiler ranks legal actions or chooses one directly. A policy can expose parameters for search.

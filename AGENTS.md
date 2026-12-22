@@ -6,12 +6,13 @@ Run `npm run check` and `npm test` after changes to the session or compiler driv
 
 Keep compiler checkouts directly under `third_party/`. Pin benchmark projects as Git submodules under `third_party/bench/`, grouped by frontend in `cpp/` (C and C++), `rust/` or `triton/`.
 
+Keep runtime method guides in the root `skills/` directory. List each skill in the overview in `agent/prompt.ts`. The agent reads these files through `inspect`.
+
 ## Documentation
 
 Project documentation belongs under `docs/`, which contains Markdown files only. Do not add module-level README files. The root README is an entry point that links to the owning documents.
 
 * **Organization.** Implemented features belong in `docs/implementations/`; proposals and design explorations belong in `docs/designs/`; change reviews belong in `docs/commits/`. Keep one Markdown document per feature or specific task; update it rather than splitting the same topic across multiple records.
-* **Agent skills.** Keep optional tool guidance in `docs/implementations/skills/`. List each skill in the overview in `agent/prompt.ts`. The agent reads these files through `inspect`.
 * **Names.** Use a plain topic name, such as `eval.md`. Do not add dates or `completed-`/`deprecated-` prefixes. Update links when renaming a document.
 * **Contents.** Explain the feature's purpose, use and behavior. Put short examples in Markdown code blocks. Keep scripts, source files, standalone configurations and execution artifacts outside `docs/`.
 * **Use.** Read the relevant documents before working and follow [docs/AGENTS.md](./docs/AGENTS.md). Private working history may remain under `.agents/notes/`; tracked documents must not link to it.

@@ -63,7 +63,7 @@ Use `change_policy` to choose among legal actions. Name the `policy`, declare on
 
 The patch can introduce LLVM options. Declare each new option in `parameters` with a numeric or boolean default. The backend builds the patched compiler, checks its hidden help for the declared names and passes the defaults explicitly. Without `search`, the session measures one configuration.
 
-An optional `search` can combine new options with existing ones. See the [policy skill](skills/change_policy.md) for an example.
+An optional `search` can combine new options with existing ones. See the [policy skill](../../skills/change_policy.md) for an example.
 
 The search uses the same Grid and Optuna rules as parameter tuning. Samples share a compiler build and count as one experiment round. Descendants of the winning sample inherit its patch, parameter values and option catalog. Sibling branches keep their own catalogs.
 

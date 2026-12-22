@@ -145,8 +145,7 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.ok(advertised.has("tune_pass_order"));
   assert.ok(advertised.has("rank_functions"));
   assert.ok(!advertised.has("query_functions"));
-  for (const file of await readdir("docs/implementations/skills"))
-    assert.ok(initialInstructions.includes(file), file);
+  for (const file of await readdir("skills")) assert.ok(initialInstructions.includes(file), file);
   assert.doesNotMatch(initialInstructions, /request\.target\.symbol/);
   assert.doesNotMatch(
       initialInstructions,

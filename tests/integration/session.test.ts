@@ -40,10 +40,9 @@ test(
       const skills = await s.inspect("skills", ".");
       assert.ok(Array.isArray(skills) && skills.includes("change_policy.md"));
       for (const file of skills)
-        assert.equal(
-            await s.inspect("skills", file),
-            await readFile(join("docs/implementations/skills", file), "utf8"));
-      await assert.rejects(s.inspect("skills", "../session.md"), /escapes area/);
+        assert.equal(await s.inspect("skills", file), await readFile(join("skills", file), "utf8"));
+      await assert.rejects(
+          s.inspect("skills", "../docs/implementations/session.md"), /escapes area/);
       await assert.rejects(run("globaldce"), /baseline/);
       const recipe = {
         build: [["{compiler}", "{project}/main.c", "-o", "{build}/app"]],
