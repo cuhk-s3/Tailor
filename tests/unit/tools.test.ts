@@ -348,6 +348,9 @@ test(
                          .replace("+int value = 2;", "+int value = 2;\n+int value = 2;")
                          .replace("@@ -1 +1 @@", "@@ -1 +1,2 @@");
       const ambiguous = await toolchain.change(base, {regions: ["middle-end"]}, repeat);
+      const short = repeat.replace("+1,2 @@", "+1 @@");
+      const complete = await toolchain.change(base, {regions: ["middle-end"]}, short);
+      assert.equal(complete.patch, ambiguous.patch);
       await assert.rejects(
           toolchain.change(
               ambiguous, {regions: ["middle-end"]},
@@ -360,6 +363,9 @@ test(
           (await toolchain.change(base, {regions: ["back-end"]}, add("llvm/lib/CodeGen/New.cpp")))
               .patch,
           /New.cpp/);
+      const newFile = add("llvm/lib/CodeGen/New.cpp").replace("+1 @@", "+1,9 @@");
+      const recounted = await toolchain.change(base, {regions: ["back-end"]}, newFile);
+      assert.match(recounted.patch, /@@ -0,0 \+1 @@/);
       const header = "llvm/include/llvm/CodeGen/RegAllocEvictionAdvisor.h";
       const patch = diff(cost, 1, 2) + add(header);
       const both = await toolchain.change(base, {regions: ["middle-end", "back-end"]}, patch);

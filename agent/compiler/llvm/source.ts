@@ -4,8 +4,12 @@ import {tmpdir} from "node:os";
 import {command, CommandError} from "./process.ts";
 import type {Toolchain} from "../customization.ts";
 
-// Repair only coordinates of text edits with a unique, exact preimage in the parent.
-async function repairHeaders(diff: string, readParent: (file: string) => Promise<string|undefined>) {
+// Git recounts lengths. Only relocate a hunk when its old text identifies one parent location.
+async function repairHeaders(
+    diff: string, readParent: (file: string) => Promise<string|undefined>) {
+  // Git can mistake a second plain file header for removed and added lines under --recount.
+  if (diff.match(/^--- /gm)?.length !== 1) return;
+  if (/^--- \/dev\/null\n\+\+\+ b\//m.test(diff)) return diff;
   const lines = diff.split("\n");
   let cursor = lines.findIndex(line => line.startsWith("--- a/"));
   const file = lines[cursor]?.slice(6);
@@ -32,11 +36,14 @@ async function repairHeaders(diff: string, readParent: (file: string) => Promise
     if (!old.length) return;
     const needle = "\n" + old.join("\n") + "\n";
     const match = text.indexOf(needle);
-    if (match < 0 || text.indexOf(needle, match + 1) >= 0) return;
+    if (match < 0)
+      return {
+        problem: `Hunk at diff line ${header + 1} does not match the parent version of ${file}.`
+      };
+    if (text.indexOf(needle, match + 1) >= 0) return;
     const start = text.slice(0, match).split("\n").length;
     if (start < previousEnd) return;
-    lines[header] =
-        `@@ -${start},${old.length} +${start + shift - (newCount ? 0 : 1)},${newCount} @@${hunk[1]}`;
+    lines[header] = `@@ -${start} +${start + shift - (newCount ? 0 : 1)} @@${hunk[1]}`;
     shift += newCount - old.length;
     previousEnd = start + old.length;
   }
@@ -70,23 +77,23 @@ export async function scopedDiff(
     const apply = (diff: string) => git(["apply", "--cached", "--whitespace=nowarn", "-"], diff);
     if (parent) await apply(parent);
     const before = (await git(["write-tree"])).out.trim();
+    const retry = "Inspect the pinned source and the parent's compiler.diff. " +
+        "Retry the same change with exact surrounding lines. No trial or round was consumed.";
     try {
-      await apply(delta);
+      const repaired = await repairHeaders(delta, async file => {
+        if (!allowed(file, false)) return;
+        const {out} = await git(["cat-file", "blob", before + ":" + file]);
+        if (out.length < 2_000_000) return out;
+      });
+      if (typeof repaired === "object") throw new Error(repaired.problem + "\n" + retry);
+      // Ordinary apply can silently drop trailing additions when the declared count is too small.
+      if (repaired)
+        await git(["apply", "--cached", "--recount", "--whitespace=nowarn", "-"], repaired);
+      else
+        await apply(delta);
     } catch (error) {
       if (!(error instanceof CommandError)) throw error;
-      try {
-        const repaired = await repairHeaders(delta, async file => {
-          if (!allowed(file, false)) return;
-          const {out} = await git(["cat-file", "blob", before + ":" + file]);
-          if (out.length < 2_000_000) return out;
-        });
-        if (!repaired || repaired === delta) throw error;
-        await apply(repaired);
-      } catch (repairError) {
-        if (!(repairError instanceof CommandError)) throw repairError;
-        throw new Error(error.message + "\nInspect the pinned source and the parent's compiler.diff. " +
-            "Retry the same change with exact surrounding lines. No trial or round was consumed.");
-      }
+      throw new Error(error.message + "\n" + retry);
     }
     const raw = (await git(["diff", "--cached", "--raw", "--no-renames", "-z", before])).out;
     if (!raw) throw new Error("No source change");

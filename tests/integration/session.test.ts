@@ -295,7 +295,8 @@ int main(void) {
       undefined, undefined, {} as never);
   const badHeader = diff.replace("@@ -10,3 +10,3 @@", "@@ -1,4 +1,4 @@");
   await assert.rejects(
-      submit(badHeader.replace("FIXTURE_POLICY=0", "STALE_CONTEXT")), /Retry the same change/);
+      submit(badHeader.replace("FIXTURE_POLICY=0", "STALE_CONTEXT")),
+      /Hunk at diff line .*does not match.*\n.*Retry the same change/);
   assert.equal(s.remaining, 1);
   assert.deepEqual(s.status().trials, []);
   await submit(badHeader);
