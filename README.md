@@ -20,7 +20,7 @@ Experiments can target the **project**, a **source file** or a **function**. Par
 
 ## Quick start
 
-Configure a model in Pi and install Node.js 22.19 or later, Git, CMake, Ninja, Python 3 and a C/C++ toolchain. Linux also requires bubblewrap. Run the following commands from the repository root to optimize zlib for code size.
+Configure a model in Pi and install Node.js 22.19 or later, Git, CMake, Ninja, Python 3 and a C/C++ toolchain. Linux also requires bubblewrap and, for CPU performance measurements, taskset from util-linux. Run the following commands from the repository root to optimize zlib for code size.
 
 ```sh
 git submodule update --init third_party/llvm-project third_party/bench/cpp/zlib

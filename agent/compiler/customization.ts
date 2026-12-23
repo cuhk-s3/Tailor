@@ -39,6 +39,7 @@ export interface Recipe {
 export type Objective = "code-size"|"performance";
 export interface Setup {
   sessionWork?: string;
+  benchmarkCpu?: number;
   project: string;
   compiler: Toolchain;
   objective: Objective;

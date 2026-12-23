@@ -370,6 +370,7 @@ export class Session {
         level: id ? this.candidates.get(id)!.plan.level : "baseline",
         baseline: result.baseline,
         measured: result.candidate,
+        benchmarkCpu: setup.benchmarkCpu,
         ratio: result.ratio,
         application: id && setup.recipe.application ?
             {directory, command: setup.recipe.application} :

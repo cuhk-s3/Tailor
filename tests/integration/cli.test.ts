@@ -1,13 +1,14 @@
-import test from "node:test";
-import {compilerFixture} from "../llvm-fixture.ts";
 import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
+import {mkdir, mkdtemp, readdir, readFile, rm, writeFile} from "node:fs/promises";
 import {createServer} from "node:http";
 import type {AddressInfo} from "node:net";
-import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from "node:fs/promises";
-import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {execFile} from "node:child_process";
+import {dirname, join} from "node:path";
+import test from "node:test";
 import {promisify} from "node:util";
+
+import {compilerFixture} from "../llvm-fixture.ts";
 
 // Exercise Pi's real provider adapter, schema registration, loop and delivery.
 // Only the model responses are scripted. Build, correctness and timings are real.
@@ -24,7 +25,13 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       "baseline", {
         build: [["{compiler}", "{project}/main.c", "-o", "{build}/app"]],
         tests: [["{build}/app"]],
-        benchmark: ["{build}/app"]
+        benchmark: process.platform === "linux" ?
+            [
+              "sh", "-ec",
+              `awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status >> "{build}/cpus"
+               exec "{build}/app"`
+            ] :
+            ["{build}/app"]
       }
     ],
     ["inspect", {area: "skills", path: "tune_pass_order.md"}],
@@ -190,7 +197,24 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.equal(best.baseline, meanTime(samples.control));
   assert.equal(best.candidate, meanTime(samples.candidate));
   assert.equal(best.ratio, best.candidate / best.baseline);
-  assert.equal(JSON.parse(await readFile(join(output, "result.json"), "utf8")).objective, "performance");
+  const delivered = JSON.parse(await readFile(join(output, "result.json"), "utf8"));
+  assert.equal(delivered.objective, "performance");
+  if (process.platform === "linux") {
+    const initial = JSON.parse(await readFile(join(work, "baseline.json"), "utf8"));
+    const cpu = initial.benchmarkCpu;
+    assert.ok(Number.isInteger(cpu));
+    assert.equal(delivered.benchmarkCpu, cpu);
+    const validation = (await readdir(work)).find(name => name.startsWith("validation-"))!;
+    const runs = [dirname(initial.result.bundle), dirname(best.bundle), join(work, validation)];
+    for (const dir of runs) {
+      const measurement = JSON.parse(await readFile(join(dir, "measurement.json"), "utf8"));
+      assert.equal(measurement.benchmarkCpu, cpu);
+      for (const variant of Object.keys(measurement.samples)) {
+        const cpus = await readFile(join(dir, variant, "compile/build/cpus"), "utf8");
+        assert.equal(cpus, (cpu + "\n").repeat(6));
+      }
+    }
+  }
 
   const baseline = calls[0];
   for (const [name, limit, usage, expectedTurns] of [

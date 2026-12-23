@@ -65,6 +65,19 @@ export async function prepareCompiler(
   }
 }
 
+async function benchmarkPrefix(setup: Setup): Promise<string[]> {
+  if (process.platform !== "linux" || setup.compiler.frontend?.kind === "triton") return [];
+  if (setup.benchmarkCpu === undefined) {
+    // Linux lists allowed CPUs in ascending ranges, including sparse container CPU sets.
+    const status = await readFile("/proc/self/status", "utf8");
+    const list = /^Cpus_allowed_list:[ \t]+([0-9,-]+)$/m.exec(status)?.[1];
+    const last = list?.match(/\d+$/);
+    if (!last) throw new Error("Cannot determine Linux benchmark CPU affinity");
+    setup.benchmarkCpu = Number(last[0]);
+  }
+  return ["taskset", "-c", String(setup.benchmarkCpu)];
+}
+
 export async function measure(
     setup: Setup, plan: Plan, directory: string, control?: string, signal?: AbortSignal,
     preparedCompiler?: string): Promise<Measurement> {
@@ -135,13 +148,13 @@ export async function measure(
     }
   }
   if (setup.objective === "performance") {
+    const timer = [...await benchmarkPrefix(setup), process.execPath, join(lib, "benchmark.ts")];
     // Interleave executions and rotate the first variant to reduce ordering bias.
     for (let i = 0; i < 6; i++)
       for (let j = 0; j < variants.length; j++) {
         const [name] = variants[(i + j) % variants.length];
         const argv = argumentsFor(setup.recipe.benchmark!, vars(name));
-        const timing =
-            await run(name, [process.execPath, join(lib, "benchmark.ts"), ...argv], "benchmark-" + i);
+        const timing = await run(name, [...timer, ...argv], "benchmark-" + i);
         const seconds = Number(timing.out.trim());
         if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("Invalid workload timing");
         if (i > 0) values.get(name)!.push(seconds);
@@ -159,6 +172,8 @@ export async function measure(
   const result = {baseline, candidate, ratio: candidate / baseline, bundle, analysis};
   await writeFile(
       join(directory, "measurement.json"),
-      JSON.stringify({...result, samples: Object.fromEntries(values)}, null, 2));
+      JSON.stringify(
+          {...result, benchmarkCpu: setup.benchmarkCpu, samples: Object.fromEntries(values)}, null,
+          2));
   return result;
 }
