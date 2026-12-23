@@ -20,10 +20,29 @@ export class CommandError extends Error {
     this.code = code;
   }
 }
+// Ninja reports compiler errors on stdout. Clang crash reports usually go to stderr.
+function diagnostics(out: string, err: string) {
+  const text = [err, out].filter(Boolean).join("\n");
+  if (text.length <= 6000) return text;
+  const head = text.slice(0, 1200), tail = text.slice(-1000);
+  const middle = text.slice(head.length, -tail.length);
+  const important = /error:|LLVM ERROR|assertion .*failed|Running pass .* on function|^\s*#\d\s/i;
+  const excerpts = [];
+  let remaining = 3600;
+  for (const line of middle.split("\n")) {
+    if (!important.test(line)) continue;
+    const excerpt = line.slice(0, Math.min(remaining, 450));
+    excerpts.push(excerpt);
+    remaining -= excerpt.length + 1;
+    if (remaining <= 0) break;
+  }
+  return [head, excerpts.join("\n"), tail].filter(Boolean).join("\n...\n");
+}
+
 export async function command(argv: string[], options: Invocation = {}) {
   const {code, out, err} = await invoke(argv, options);
   if (code !== 0)
-    throw new CommandError(`${argv[0]} exited ${code}: ${(err || out).slice(-2200)}`, code);
+    throw new CommandError(`${argv[0]} exited ${code}: ${diagnostics(out, err)}`, code);
   return {out, err};
 }
 export async function invoke(argv: string[], options: Invocation, stdout?: (data: Buffer) => void) {
