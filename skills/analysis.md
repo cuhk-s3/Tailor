@@ -16,6 +16,16 @@ For the interleave example, look for the selected factor, inspect live values in
 
 For native LLVM builds, use `ir_diff` to compare optimized IR by build ID, for example `{"reference":"014.3","current":"019.1","file":"deflate.c","symbol":"longest_match"}`. Choose the actual parent sample to isolate an edit. Omit `symbol` for a module diff. Read the full diff through `inspect` using the returned evidence path. A backend change can affect assembly while leaving IR unchanged.
 
+## Optional local verification with Alive2
+
+Use `verify_ir` with a function diff ID. Pick one result on each side and trace its operands within the block. Pair inputs by meaning, checking their definitions even when the SSA numbers match. Stop at loads, PHIs and values from other blocks. For example, to compare two extensions of the same input, substitute the actual diff ID and SSA names in this call.
+
+```json
+{"diff":"diff-example","source":"%53","target":"%54","inputs":[{"source":"%41","target":"%41"}]}
+```
+
+`source` refers to the reference build and `target` to the current build. Each input pair becomes a shared argument in order, starting at `%in0`. Inspect the returned `pair` and log `path` in evidence. A verified result covers only the selected integer expressions under the mapping. For a counterexample, check the mapping, the failing direction and whether the original path permits the input. For example, sign and zero extension differ on negative values, which a preceding guard may rule out. Treat timeouts and unknown results as inconclusive.
+
 ## Test the explanation
 
 Attach `feedback` to the experiment when a downstream observation motivates an upstream change. Cite the report and symbol, identify a feature available at the decision point and predict an observable consequence. For example, use the number of live accumulators to predict whether less interleaving reduces spill traffic.

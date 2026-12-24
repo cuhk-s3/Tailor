@@ -58,6 +58,22 @@ The unified diff runs from `reference` to `current`. Omit `symbol` to compare th
 
 The tool reuses saved IR diagnostics or obtains IR from retained bitcode or diagnostic replay. Replay checks the primary source digest and depends on the original headers and build environment. The result includes a citable ID, the full module paths `referenceIR` and `currentIR`, and a preview. Use `inspect` in the evidence area with the returned `path` to read the complete `ir.diff`. An empty diff produces the preview `No IR changes.` The two comparison inputs are saved beside the diff as `reference.ll` and `current.ll`.
 
+## Local equivalence with Alive2
+
+Native LLVM sessions offer `verify_ir` as an optional diagnostic. Install Alive2's `alive-tv` at `.deps/alive2/bin/alive-tv` or on `PATH`. Only this tool requires Alive2. A call consumes no experiment round and has no effect on acceptance.
+
+Pass the ID of a function-scoped `ir_diff`, the reference and current SSA results, and a one-to-one list of input pairs. For example, the following call compares a condition computed with 16-bit operations against a version using zero extensions and 32-bit operations.
+
+```json
+{"diff":"diff-example","source":"%61","target":"%65","inputs":[{"source":"%44","target":"%44"},{"source":"%56","target":"%56"},{"source":"%39","target":"%39"},{"source":"%57","target":"%57"}]}
+```
+
+The tool walks operand definitions backward in a single block on each side. It accepts up to 64 instructions per side and 64 input pairs. Supported instructions use scalar integers of 1 to 64 bits, unquoted SSA names, arithmetic (`add`, `sub`, `mul`), bitwise operations, shifts, `icmp`, `trunc`, `sext` and `zext`. Flags are preserved. Unsupported instructions and metadata inside the expression, missing definitions, unused inputs and mismatched types raise an error before verification.
+
+Each pair becomes a shared argument starting at `%in0`. The mapping is an assumption. The extracted functions omit path conditions, memory operations and surrounding code. Alive2 checks both directions with its default poison and undef semantics, a 5-second SMT timeout and a 15-second process limit.
+
+The diagnostic ID records the diff, roots, mapping and status. Inspect `pair` for the generated `pair.ll` and `path` for `alive-tv.log`. Only explicit bidirectional success yields `verified`. A `counterexample` shows a failure in at least one direction for the extracted expressions. Check the input's reachability in the original function. A `timeout` or `unknown` leaves equivalence unresolved.
+
 ## Shared knowledge
 
 The agent maintains `shared-context.md` as free-form Markdown. It can explain what the code computes, connect a middle-end decision to machine behavior, and revise the interpretation when a counterexample appears. The session starts with an empty file and copies it unchanged at delivery. Trial history, profile rankings and validation output stay in their own records.

@@ -7,7 +7,7 @@ export const systemPrompt =
 
 Use compiler_capabilities and the pinned compiler source to find available controls. Each skill below explains when a method helps, what you can change and how to test it. Read one when useful with inspect, for example {"area":"skills","path":"change_policy.md"}.
 
-Analysis informs all three customization levels. Later stages reveal costs that earlier passes could only estimate. Trace register spills back to a choice such as loop interleaving. Use features available at that decision point and attach feedback to test your prediction on the next build. See analysis.md.
+Analysis informs all three customization levels. Later stages reveal costs that earlier passes could only estimate. Trace register spills back to a choice such as loop interleaving. Use features available at that decision point and attach feedback to test your prediction on the next build. For native LLVM builds, ir_diff can show a rewrite and verify_ir can optionally check local integer equivalence with Alive2. See analysis.md.
 
 ### Tuning
 

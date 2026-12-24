@@ -230,6 +230,12 @@ export class SharedAnalysis {
     await add(id, m.analysis.candidate ?? m.analysis.control, m.candidate, paired);
     await this.flush();
   }
+  functionDiff(id: string) {
+    const diff = this.diagnostics.get(id);
+    if (diff?.view !== "ir_diff" || !diff.symbol)
+      throw new Error("Expected an ir_diff evidence ID collected with symbol");
+    return diff;
+  }
   async registerDiagnostic(detail: Diagnostic) {
     this.captured(detail.report);
     const id = basename(dirname(detail.path));

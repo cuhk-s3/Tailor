@@ -1,3 +1,4 @@
+import {verifyIR} from "../compiler/llvm/verify.ts";
 import {irDiff} from "../compiler/llvm/diff.ts";
 import {analyze} from "../compiler/llvm/diagnostics.ts";
 import {Type} from "typebox";
@@ -137,4 +138,20 @@ export function irDiffTool(s: Session) {
       "Compare optimized LLVM IR from two distinct measured build IDs. Select a project-relative file and optionally one exact IR function name. Returns a unified diff preview and a citable evidence ID.",
       Type.Object({reference: text, current: text, file: text, symbol: Type.Optional(exact)}),
       (p, signal) => irDiff(s, p, signal));
+}
+
+export function verifyIRTool(s: Session) {
+  const value = Type.String({pattern: "^%[-.a-zA-Z0-9_$]+$"});
+  return tool(
+      "verify_ir",
+      "Use Alive2 to check local integer expression equivalence in a function ir_diff. Give reference and current SSA roots as source and target. Explicitly pair corresponding inputs. The result assumes this mapping and excludes surrounding control flow and memory.",
+      Type.Object({
+        diff: text,
+        source: value,
+        target: value,
+        inputs: Type.Array(
+            Type.Object({source: value, target: value}, {additionalProperties: false}),
+            {maxItems: 64})
+      }),
+      (p, signal) => verifyIR(s, p, signal));
 }

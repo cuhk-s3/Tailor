@@ -16,4 +16,6 @@ If the observation only holds for particular project code, implement the file or
 
 ## Validate the result
 
+For a small integer rewrite, you can use `ir_diff` on the parent and candidate function, then `verify_ir` with Alive2. See `analysis.md` for input mapping and proof scope.
+
 Identify which frozen checks exercise the changed behavior and which boundary cases they miss. Compare emitted code for a matching case, a nearby case that should remain unchanged and the measured parent. Follow the effect through later passes. A local simplification can disappear before code generation or increase the cost of another optimization.

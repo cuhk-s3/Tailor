@@ -31,6 +31,11 @@ test("analysis schemas separate ranking, comparison and document edits", () => {
   assert.ok(accepts("ir_diff", {...diff, symbol: "main"}));
   assert.ok(!accepts("ir_diff", {...diff, symbol: "*"}));
   assert.ok(!accepts("ir_diff", {current: "001.1", file: "main.c"}));
+  const verify =
+      {diff: "diff-a", source: "%1", target: "%x", inputs: [{source: "%0", target: "%y"}]};
+  assert.ok(accepts("verify_ir", verify));
+  assert.ok(!accepts("verify_ir", {...verify, inputs: [{source: "%0"}]}));
+  assert.ok(!accepts("verify_ir", {...verify, flags: ["--disable-undef-input"]}));
   assert.ok(accepts("analysis_overview", {}));
   assert.ok(!accepts("analysis_overview", {file: "*", limit: 10}));
   assert.ok(accepts("rank_functions", {}));
