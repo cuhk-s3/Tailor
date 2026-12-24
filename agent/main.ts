@@ -7,7 +7,6 @@ import {systemPrompt, taskPrompt} from "./prompt.ts";
 import {randomUUID} from "node:crypto";
 import {createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode, SessionManager} from "@earendil-works/pi-coding-agent";
 import {Session} from "./session.ts";
-import {llvmDiagnostics} from "./tools/analysis.ts";
 import {openLLVM, openRust, openTriton} from "./compiler/llvm/backend.ts";
 import {compilerTools} from "./tools/index.ts";
 
@@ -85,7 +84,7 @@ export async function launch(args: string[]) {
   if (limit !== undefined)
     console.error(
         maxUsd === undefined ? "Required experiment rounds:" : "Maximum experiment rounds:", limit);
-  const tools = [...compilerTools(s), ...(backend.compiler.frontend ? [] : [llvmDiagnostics(s)])];
+  const tools = compilerTools(s);
   const services = await createAgentSessionServices({
     cwd: s.options.work,
     resourceLoaderOptions: {

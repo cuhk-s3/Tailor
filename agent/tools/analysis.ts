@@ -1,3 +1,4 @@
+import {irDiff} from "../compiler/llvm/diff.ts";
 import {analyze} from "../compiler/llvm/diagnostics.ts";
 import {Type} from "typebox";
 import type {Session} from "../session.ts";
@@ -128,4 +129,12 @@ export function llvmDiagnostics(s: Session) {
         ]))
       }),
       (p, signal) => analyze(s, p, signal));
+}
+
+export function irDiffTool(s: Session) {
+  return tool(
+      "ir_diff",
+      "Compare optimized LLVM IR from two distinct measured build IDs. Select a project-relative file and optionally one exact IR function name. Returns a unified diff preview and a citable evidence ID.",
+      Type.Object({reference: text, current: text, file: text, symbol: Type.Optional(exact)}),
+      (p, signal) => irDiff(s, p, signal));
 }

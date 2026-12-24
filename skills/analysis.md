@@ -14,6 +14,8 @@ Use `read_analysis` with a report ID and symbol. A query finds related remarks a
 
 For the interleave example, look for the selected factor, inspect live values in the loop and check for spill traffic after allocation. A spill elsewhere in the function gives weak evidence about this loop.
 
+For native LLVM builds, use `ir_diff` to compare optimized IR by build ID, for example `{"reference":"014.3","current":"019.1","file":"deflate.c","symbol":"longest_match"}`. Choose the actual parent sample to isolate an edit. Omit `symbol` for a module diff. Read the full diff through `inspect` using the returned evidence path. A backend change can affect assembly while leaving IR unchanged.
+
 ## Test the explanation
 
 Attach `feedback` to the experiment when a downstream observation motivates an upstream change. Cite the report and symbol, identify a feature available at the decision point and predict an observable consequence. For example, use the number of live accumulators to predict whether less interleaving reduces spill traffic.

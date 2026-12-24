@@ -95,6 +95,7 @@ test("join actual pass decisions with final codegen, paired measurements and ext
   await cp(join(control, controlUnit.id), join(control, "unit-duplicate"), {recursive: true});
   await pool.register(
       "002.1", {analysis: {control, candidate}, ratio: 1, candidate: 1, baseline: 1, bundle: root});
+  await assert.rejects(pool.projectReport("002.1.control", "loop.c"), /found 2/);
   const ambiguous = await pool.analyze("002.1", unit.id);
   assert.equal(ambiguous.comparison, undefined);
   await assert.rejects(

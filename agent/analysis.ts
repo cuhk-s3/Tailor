@@ -307,6 +307,19 @@ export class SharedAnalysis {
       units: page(await this.provider!.units(b.directory, this.project), offset)
     };
   }
+  async projectReport(build: string, file: string) {
+    const source = "{project}/" + file.replace(/^\{project\}\//, "");
+    const b = this.build(build);
+    const units = await this.provider!.units(b.directory, this.project);
+    const matches = units.filter(u => u.source === source);
+    if (matches.length !== 1)
+      throw new Error(
+          `Expected one captured unit for ${file} in ${build}, found ${matches.length}`);
+    return (await this.analyze(build, matches[0].id)).id;
+  }
+  savedIR(report: string) {
+    return Array.from(this.diagnostics.values()).find(d => d.report === report && d.view === "ir");
+  }
   captured(id: string) {
     const entry = this.reports.get(id);
     if (!entry) throw new Error("Select a collected build report");

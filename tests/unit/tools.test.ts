@@ -26,6 +26,11 @@ test("analysis schemas separate ranking, comparison and document edits", () => {
   const tools = compilerTools({backend} as Session);
   const accepts = (name: string, args: object) =>
       Value.Check(tools.find(t => t.name === name)!.parameters, args);
+  const diff = {reference: "baseline", current: "001.1", file: "main.c"};
+  assert.ok(accepts("ir_diff", diff));
+  assert.ok(accepts("ir_diff", {...diff, symbol: "main"}));
+  assert.ok(!accepts("ir_diff", {...diff, symbol: "*"}));
+  assert.ok(!accepts("ir_diff", {current: "001.1", file: "main.c"}));
   assert.ok(accepts("analysis_overview", {}));
   assert.ok(!accepts("analysis_overview", {file: "*", limit: 10}));
   assert.ok(accepts("rank_functions", {}));

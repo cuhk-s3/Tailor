@@ -46,6 +46,18 @@ The function metrics and their differences retain function scope under a locatio
 
 Use `analysis_detail` to examine IR, disassembly, symbols, target instruction costs or greedy allocation MIR. Each successful diagnostic gets a citable ID and records the report, tool, path and input origin. The joint view includes related diagnostics. Object disassembly and custom-pipeline bitcode use retained artifacts. Other IR views may require diagnostic replay. MIR and cost probes use the llc and opt from the selected compiler build. Account for replay and diagnostic options when explaining a measured outcome.
 
+## Compare optimized LLVM IR
+
+For native C and C++ builds, call `ir_diff` with two distinct measured build IDs and a project-relative file. Each build must contain exactly one unit for that file and the primary source digests must match. The builds may use different CPU settings or pipelines. The tool runs on demand, requires the host `diff` command and consumes no experiment round.
+
+```json
+{"reference":"014.3","current":"019.1","file":"deflate.c","symbol":"longest_match"}
+```
+
+The unified diff runs from `reference` to `current`. Omit `symbol` to compare the modules, ignoring the temporary ModuleID comment. An exact IR linkage name selects the printed function definition. A definition present on one side appears as an addition or deletion. If neither side defines the function, the tool reports an error. SSA numbering and metadata references can change without a semantic change. Function comparisons exclude definitions of attributes and metadata outside the function.
+
+The tool reuses saved IR diagnostics or obtains IR from retained bitcode or diagnostic replay. Replay checks the primary source digest and depends on the original headers and build environment. The result includes a citable ID, the full module paths `referenceIR` and `currentIR`, and a preview. Use `inspect` in the evidence area with the returned `path` to read the complete `ir.diff`. An empty diff produces the preview `No IR changes.` The two comparison inputs are saved beside the diff as `reference.ll` and `current.ll`.
+
 ## Shared knowledge
 
 The agent maintains `shared-context.md` as free-form Markdown. It can explain what the code computes, connect a middle-end decision to machine behavior, and revise the interpretation when a counterexample appears. The session starts with an empty file and copies it unchanged at delivery. Trial history, profile rankings and validation output stay in their own records.

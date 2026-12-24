@@ -1,5 +1,6 @@
+import {createHash} from "node:crypto";
 import {mkdtemp, readFile} from "node:fs/promises";
-import {dirname, join, relative} from "node:path";
+import {dirname, join, relative, resolve} from "node:path";
 import type {Session} from "../../session.ts";
 import {irStages} from "./driver.ts";
 import {isolated} from "./sandbox.ts";
@@ -39,6 +40,11 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
     file = await captured("optimized.bc");
     origin = "captured optimized bitcode";
   } else {
+    if (p.view === "ir" && unit.digest) {
+      const source = await readFile(resolve(cwd, job.at(-1)!));
+      if (createHash("sha256").update(source).digest("hex") !== unit.digest)
+        throw new Error("Source changed since compilation: " + unit.source);
+    }
     const frontend = stages.frontend;
     frontend[0] = clang;
     for (const key
@@ -53,7 +59,9 @@ export async function analyze(s: Session, p: Analysis, signal?: AbortSignal) {
   const argv = analysisCommand(
       dirname(clang), file, p,
       p.view === "mir-after-greedy" && llcOptions ? llcOptions : stages.llvmOptions);
-  await isolated(argv, root, root, log, signal);
+  // Keep opt warnings out of IR reused for comparisons.
+  if (p.view === "ir") argv[argv.length - 1] = log;
+  await isolated(argv, root, root, p.view === "ir" ? join(root, "opt.log") : log, signal);
   const path = relative(s.options.work, log);
   const detail = {
     report: p.report,

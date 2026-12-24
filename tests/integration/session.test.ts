@@ -9,6 +9,7 @@ import {Session} from "../../agent/session.ts";
 import {command} from "../../agent/compiler/llvm/process.ts";
 import {llvmBackend} from "../../agent/compiler/llvm/backend.ts";
 import {analyze} from "../../agent/compiler/llvm/diagnostics.ts";
+import {irDiff} from "../../agent/compiler/llvm/diff.ts";
 import {compilerTools} from "../../agent/tools/index.ts";
 
 const fixture = await compilerFixture();
@@ -216,6 +217,19 @@ test("pass orders select individual native jobs and replay their file overrides"
       "001");
   const trial = s.status().trials[1];
   assert.equal(trial.status, "completed", trial.error);
+  const pair = {reference: "001.1", current: "002.1", file: "hot/unit.c"};
+  const diff = await irDiff(s, {...pair, symbol: "twice"});
+  assert.equal(diff.replay, false);
+  assert.match(String(diff.preview), /@@/);
+  assert.match(String(diff.preview), /@twice/);
+  assert.doesNotMatch(String(diff.preview), /@main/);
+  s.analysis.validate([diff.id]);
+  const unchanged = await irDiff(s, {...pair, file: "cold/unit.c"});
+  assert.equal(unchanged.preview, "No IR changes.");
+  assert.equal(await s.inspect("evidence", unchanged.path), "");
+  await assert.rejects(irDiff(s, {...pair, symbol: "missing"}), /No IR definition/);
+  await assert.rejects(irDiff(s, {...pair, file: "unit.c"}), /found 0/);
+  await assert.rejects(irDiff(s, {...pair, current: pair.reference}), /distinct build/);
   const replay = join(root, "replay");
   await command([process.execPath, join(trial.best!.bundle, "run.ts"), "--work-dir", replay]);
   await command([join(replay, "build/app")]);
@@ -328,6 +342,23 @@ int main(void) {
           view === "instruction-cost" ? /cost of/ : /body:/);
     }
   }
+  const compare = compilerTools(s).find(t => t.name === "ir_diff")!;
+  const args = {reference: "baseline", current: "001.1", file: "app.c"};
+  const result = await compare.execute("diff", args as never, undefined, undefined, {} as never);
+  const diffResult = result.details as {
+    id: string;
+    replay: boolean;
+    preview: string
+  };
+  assert.equal(diffResult.replay, true);
+  assert.match(diffResult.preview, /^-define .*@padding\(/m);
+  const removed = await irDiff(s, {...args, symbol: "padding"});
+  assert.match(String(removed.preview), /^-define .*@padding\(/m);
+  assert.doesNotMatch(String(removed.preview), /@main/);
+  const same = await irDiff(s, {...args, current: "001.1.control"});
+  assert.equal(same.preview, "No IR changes.");
+  assert.equal(same.referenceIR, removed.referenceIR);
+  s.analysis.validate([diffResult.id, removed.id, same.id]);
   assert.equal(s.remaining, 0);
   const summary = await s.finish();
   assert.equal(summary.candidate, trial.id);
