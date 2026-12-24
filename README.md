@@ -8,6 +8,8 @@ Tailor specializes a compiler for a given project to reduce execution time or co
 
 2. **Project-specific policies.** General-purpose compilers encode expert judgment in thresholds and cost models that must serve many workloads. Even a target-specific model that sums instruction costs at the IR level can miss operations that fuse during lowering. Tailor can specialize a decision rule for one project and evaluate it against the unmodified compiler on the same workload. [LLVM Developers’ Meeting, *Instruction Cost Modelling: Can we do better?*](https://llvm.org/devmtg/2025-10/slides/technical_talks/hickey.pdf)
 
+See the [proposed C and C++ performance workloads](docs/designs/cpp-workloads.md) for fixed search and evaluation cases.
+
 ## Methods
 
 The agent starts with an overview and can read [method skills](skills) as needed. See [compiler customization](docs/implementations/search.md) for the search and source editing rules.
@@ -16,7 +18,7 @@ The agent starts with an overview and can read [method skills](skills) as needed
 * **Policy changes** revise how the compiler ranks legal actions or chooses one directly. A policy can expose parameters for search.
 * **Transformation changes** modify the implementation of a middle-end optimization or back-end lowering.
 
-Experiments can target the **project**, a **source file** or a **function**. Parameters can be shared across files or tuned independently. Pass changes and compiler source edits can target a named function. CPU samples identify hot functions for runtime optimization, and text-symbol sizes identify large functions for size optimization. The session evaluates each candidate against the whole-project objective and independently rebuilds and validates the selected compiler.
+Experiments can target the **project**, a **source file** or a **function**. Parameters can be shared across files or tuned independently. Pass changes and compiler source edits can target a named function. CPU samples identify hot functions for runtime optimization, and text-symbol sizes identify large functions for size optimization. The session evaluates each candidate against the whole-project objective and publishes the best measured performance configuration. Code-size runs revalidate the selected compiler.
 
 ## Quick start
 
@@ -30,7 +32,9 @@ npm start -- -C third_party/bench/cpp/zlib --objective code-size
 
 The [C and C++ benchmarks](third_party/bench/cpp) come from the [LLVM Opt Benchmark catalog](https://github.com/dtcxzyw/llvm-opt-benchmark-nightly/tree/a56b845ce5b8730ffa58edd051d8ecadd4d26373/repo). Tailor pins each project independently and groups them by workload in [`.gitmodules`](.gitmodules). Run `git submodule update --init third_party/bench` to fetch all benchmarks, or select a frontend such as `third_party/bench/cpp`.
 
-Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The validated compiler bundle and `result.json` are written to `outputs/<session-id>/`.
+Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The selected compiler bundle and `result.json` are written to `outputs/<session-id>/`.
+
+Run `npm run evaluate -- outputs/<session-id> --performance` for an independent [performance report](docs/implementations/eval.md#performance). The search result stays in `result.json`.
 
 After delivery, run `npm run evaluate -- outputs/<session-id>` to [compare the final applications](docs/implementations/eval.md) independently. The evaluator reads the application command from the delivered result and uses its own 10-minute budget.
 

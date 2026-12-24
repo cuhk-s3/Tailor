@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "projects": {
+    "zlib": {
+      "suite": "silesia",
+      "command": "minigzip -6 -c {input}",
+      "repeat": 1
+    },
+    "libdeflate": {
+      "suite": "silesia",
+      "command": "benchmark -6 -s{bytes} {input}",
+      "repeat": 1
+    },
+    "lz4": {
+      "suite": "silesia",
+      "command": "lz4 -1 --single-thread -c {input}",
+      "repeat": 1
+    },
+    "zstd": {
+      "suite": "silesia",
+      "command": "zstd -3 --single-thread -c {input}",
+      "repeat": 1
+    },
+    "cjson": {
+      "suite": "json",
+      "command": "parse-cjson {input} 4",
+      "repeat": 1
+    },
+    "simdjson": {
+      "suite": "json",
+      "command": "parse-simdjson {input} 64",
+      "repeat": 1
+    },
+    "libjpeg-turbo": {
+      "suite": "kodak",
+      "command": "cjpeg-static -quality 85 {input}",
+      "repeat": 1
+    },
+    "libpng": {
+      "suite": "kodak",
+      "command": "timepng {input}",
+      "repeat": 1
+    },
+    "libwebp": {
+      "suite": "kodak",
+      "command": "cwebp -quiet -q 75 {input} -o /dev/null",
+      "repeat": 1
+    },
+    "flac": {
+      "suite": "audio",
+      "command": "flac -s -5 -c {input}",
+      "repeat": 4
+    },
+    "ffmpeg": {
+      "suite": "video",
+      "command": "ffmpeg -hide_banner -loglevel error -threads 1 -i {input} -frames:v 60 -c:v mpeg4 -threads 1 -q:v 4 -f m4v -y /dev/null",
+      "repeat": 1
+    },
+    "sqlite": {
+      "suite": "sql",
+      "command": "speedtest1 --memdb --size 25 --testset {case}",
+      "repeat": 1
+    },
+    "postgres": {
+      "suite": "transactions",
+      "command": "pgbench -n -c 1 -j 1 -t 1000 --random-seed=706 -b {transaction}",
+      "repeat": 1
+    },
+    "redis": {
+      "suite": "commands",
+      "command": "redis-benchmark -s {socket} -c 1 -n 50000 -P 16 -r 10000 --seed 706 -d 64 -t {case} -q",
+      "repeat": 1
+    },
+    "cpython": {
+      "suite": "pyperformance",
+      "command": "python {pyperformance}/bm_{case}/run_benchmark.py --worker -l 1 -w 0 -n 1",
+      "repeat": 1
+    },
+    "lua": {
+      "suite": "awfy",
+      "command": "lua harness.lua {case} 1 {inner}",
+      "repeat": 1
+    },
+    "chibicc": {
+      "suite": "translationUnits",
+      "command": "chibicc -I{project}/include -S -o /dev/null {project}/{case}",
+      "repeat": 8
+    },
+    "mold": {
+      "suite": "links",
+      "command": "mold --no-threads {linkArgs}",
+      "repeat": 10
+    },
+    "box2d": {
+      "suite": "scenes",
+      "command": "benchmark -b={case} -w=1 -r=1",
+      "repeat": 1
+    },
+    "meshoptimizer": {
+      "suite": "models",
+      "command": "gltfpack -i {input} -cc -o out.glb",
+      "repeat": 3
+    }
+  },
+  "suites": {
+    "silesia": {
+      "search": [
+        "dickens",
+        "mr",
+        "ooffice",
+        "osdb",
+        "sao",
+        "webster"
+      ],
+      "heldout": [
+        "mozilla",
+        "nci",
+        "reymont",
+        "samba",
+        "x-ray",
+        "xml"
+      ]
+    },
+    "json": {
+      "search": [
+        "apache_builds",
+        "canada",
+        "github_events",
+        "google_maps_api_response",
+        "twitter"
+      ],
+      "heldout": [
+        "citm_catalog",
+        "gsoc-2018",
+        "instruments",
+        "mesh",
+        "update-center"
+      ]
+    },
+    "kodak": {
+      "search": [
+        "kodim01",
+        "kodim03",
+        "kodim05",
+        "kodim07",
+        "kodim09",
+        "kodim11",
+        "kodim13",
+        "kodim15",
+        "kodim17",
+        "kodim19",
+        "kodim21",
+        "kodim23"
+      ],
+      "heldout": [
+        "kodim02",
+        "kodim04",
+        "kodim06",
+        "kodim08",
+        "kodim10",
+        "kodim12",
+        "kodim14",
+        "kodim16",
+        "kodim18",
+        "kodim20",
+        "kodim22",
+        "kodim24"
+      ]
+    },
+    "audio": {
+      "search": [
+        "choice",
+        "humpback",
+        "libri1",
+        "sweetwaltz"
+      ],
+      "heldout": [
+        "libri2",
+        "nutcracker",
+        "robin",
+        "trumpet"
+      ]
+    },
+    "video": {
+      "search": [
+        "akiyo",
+        "bus",
+        "coastguard",
+        "tempete"
+      ],
+      "heldout": [
+        "flower",
+        "foreman",
+        "mobile",
+        "news"
+      ]
+    },
+    "sql": {
+      "search": [
+        "main",
+        "cte",
+        "fp",
+        "json"
+      ],
+      "heldout": [
+        "rtree",
+        "orm",
+        "star",
+        "app"
+      ]
+    },
+    "transactions": {
+      "search": [
+        "select-only-1",
+        "simple-update-1",
+        "tpcb-like-1"
+      ],
+      "heldout": [
+        "select-only-2",
+        "simple-update-2",
+        "tpcb-like-2"
+      ]
+    },
+    "commands": {
+      "search": [
+        "set",
+        "lpush",
+        "hset",
+        "zadd"
+      ],
+      "heldout": [
+        "incr",
+        "sadd",
+        "mset",
+        "rpush"
+      ]
+    },
+    "pyperformance": {
+      "search": [
+        "fannkuch",
+        "json_loads",
+        "nbody",
+        "nqueens",
+        "richards"
+      ],
+      "heldout": [
+        "chaos",
+        "deltablue",
+        "hexiom",
+        "raytrace",
+        "regex_dna"
+      ]
+    },
+    "awfy": {
+      "search": [
+        "mandelbrot",
+        "permute",
+        "storage",
+        "towers",
+        "richards",
+        "json"
+      ],
+      "heldout": [
+        "bounce",
+        "list",
+        "nbody",
+        "queens",
+        "sieve",
+        "deltablue"
+      ],
+      "inner": {
+        "bounce": 100,
+        "list": 100,
+        "mandelbrot": 500,
+        "nbody": 250000,
+        "permute": 100,
+        "queens": 200,
+        "sieve": 200,
+        "storage": 100,
+        "towers": 100,
+        "richards": 5,
+        "deltablue": 100,
+        "json": 10
+      }
+    },
+    "translationUnits": {
+      "search": [
+        "main.c",
+        "parse.c",
+        "preprocess.c",
+        "tokenize.c"
+      ],
+      "heldout": [
+        "codegen.c",
+        "hashmap.c",
+        "strings.c",
+        "type.c",
+        "unicode.c"
+      ]
+    },
+    "links": {
+      "search": [
+        "libwebp",
+        "meshoptimizer"
+      ],
+      "heldout": [
+        "box2d",
+        "libjpeg-turbo",
+        "flac",
+        "libdeflate"
+      ]
+    },
+    "scenes": {
+      "search": [
+        "joint_grid",
+        "junkyard",
+        "many_pyramids",
+        "spinner",
+        "queries",
+        "sleep",
+        "buoyancy"
+      ],
+      "heldout": [
+        "compounds",
+        "large_pyramid",
+        "rain",
+        "smash",
+        "tumbler",
+        "washer",
+        "tree_cast",
+        "tile_world"
+      ]
+    },
+    "models": {
+      "search": [
+        "BarramundiFish",
+        "BoomBox",
+        "DamagedHelmet",
+        "Duck"
+      ],
+      "heldout": [
+        "Avocado",
+        "CesiumMan",
+        "Lantern",
+        "WaterBottle"
+      ]
+    }
+  }
+}

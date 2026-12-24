@@ -33,7 +33,7 @@ Plan across applicable mechanisms and target scopes. When budget permits, test d
 
 Use automatic search for interacting settings or pass orders. Reserve manual assignments for exact choices supported by evidence. Extend a measured parent or branch from baseline. Inspect the parent's saved compiler.diff and supply only the incremental edit against that tree. Implement local target guards in the patch and verify the effect on neighboring code. Preserve legality, compiler state and termination.
 
-Inspect failures and retry patch errors with corrected context. Compare passing candidates with their measured controls. Reconcile findings before finish. Follow the task's stopping condition for independent validation and report the selected level, coverage and measured result.`;
+Inspect failures and retry patch errors with corrected context. Compare passing candidates with their measured controls. Reconcile findings before finish. Follow the task's stopping condition for delivery and report the selected level, coverage and measured result.`;
 
 const frontendRecipes = {
   rustc:
@@ -51,7 +51,7 @@ export function taskPrompt(
           remaining === null ?
               "" :
               ` The session also stops after ${
-                  remaining} counted rounds.`} Use run_status to check spending. When gains diminish, investigate a different evidence-backed hypothesis. The session validates and delivers automatically at the limit.`;
+                  remaining} counted rounds.`} Use run_status to check spending. When gains diminish, investigate a different evidence-backed hypothesis. The session delivers automatically at the limit.`;
   return `Optimize ${project} for ${objective}. Explore complementary compiler mechanisms. ${
              budget} Use run_status to find supplied evidence. If there are no inputs, inspect the project and establish the baseline before querying analysis tools. Omit unused filters. Names and paths are exact.` +
       (frontend ? "\n" + frontendRecipes[frontend] : "");

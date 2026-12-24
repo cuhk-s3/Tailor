@@ -37,7 +37,7 @@ export function sessionTools(s: Session) {
         (p, signal) => s.establish(p, signal)),
     tool(
         "finish",
-        "Rebuild and retest the selected configuration and publish the reproducible compiler bundle.",
+        "Publish the best measured compiler bundle. Performance uses the winning search measurement directly.",
         Type.Object({}), (_p, signal) => s.finish(signal), true),
   ];
 }

@@ -144,7 +144,7 @@ export async function launch(args: string[]) {
           s.remaining ?
           `Continue the experiment. ${
               s.remaining} counted round(s) remain. Use run_status and take the next experimental step.` :
-          "All experiment rounds are complete. Call finish for validation and delivery.";
+          "All experiment rounds are complete. Call finish for delivery.";
       result.session.agent.followUp({role: "user", content: text, timestamp: Date.now()});
     });
     return {...result, services, diagnostics: services.diagnostics};
@@ -202,7 +202,7 @@ export async function launch(args: string[]) {
       await s.finish();
     }
     if (!s.finished)
-      throw new Error("Session ended before verified delivery. Evidence: " + s.options.work);
+      throw new Error("Session ended before delivery. Evidence: " + s.options.work);
     console.log("Compiler bundle:", s.options.output);
   } finally {
     await runtime.dispose();

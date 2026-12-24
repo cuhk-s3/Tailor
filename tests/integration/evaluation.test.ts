@@ -85,3 +85,70 @@ test("standalone evaluation checks only the published pair and preserves deliver
   await save(join(bundle, "result.json"), {...result, candidate: null});
   await assert.rejects(run("baseline"), {code: 2, stderr: /delivered candidate/});
 });
+
+test("performance evaluation measures the winning sample independently of search", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "performance-")));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const bundle = join(root, "outputs/run"), work = join(root, ".runs/run");
+  const selection = {build: "003.2", directory: "trials/003/attempt-demo/sample-2"};
+  const sample = join(work, selection.directory);
+  const save = (path: string, value: unknown) => writeFile(path, JSON.stringify(value));
+  const application = ["filter"];
+  const recipe = {application, benchmark: ["sh", "-ec", "echo run >> \"{build}/count\""]};
+  for (const dir of [bundle, join(sample, "bundle")]) {
+    await mkdir(dir, {recursive: true});
+    await save(
+        join(dir, "config.json"), {project: root, objective: "performance", compiler: {}, recipe});
+    await writeFile(join(dir, "compiler.diff"), "patch");
+  }
+  for (const name of ["candidate", "control"]) {
+    const dir = join(sample, name, "compile/build");
+    await mkdir(dir, {recursive: true});
+    await writeFile(join(dir, "filter"), "#!/bin/sh\ncat\n", {mode: 0o755});
+  }
+  await mkdir(join(work, "analysis"));
+  await save(join(work, "analysis/index.json"), {
+    builds: [{
+      id: selection.build,
+      paired: "003.2.control",
+      directory: selection.directory + "/candidate/compile/analysis"
+    }]
+  });
+  const result = {
+    objective: "performance",
+    candidate: "003",
+    selection,
+    baseline: 100,
+    measured: 74,
+    ratio: 0.74,
+    application: {directory: selection.directory, command: application}
+  };
+  await save(join(bundle, "result.json"), result);
+  await save(join(sample, "measurement.json"), {baseline: 100, candidate: 74, ratio: 0.74});
+  const heldout = join(root, "heldout.json");
+  await save(heldout, ["sh", "-ec", "test ! -e \"{build}/count\""]);
+  const run = (name: string, ...args: string[]) =>
+      promisify(execFile)(process.execPath, [cli, bundle, "--output", join(root, name), ...args]);
+  await run("repeat", "--performance", "--heldout", heldout);
+  const report = JSON.parse(await readFile(join(root, "repeat/performance.json"), "utf8"));
+  assert.deepEqual(report.selection, selection);
+  for (const split of [report.search, report.heldout]) {
+    assert.equal(split.samples.control.length, 5);
+    assert.equal(split.samples.candidate.length, 5);
+    assert.equal(split.ratio, split.measured / split.baseline);
+  }
+  assert.equal(
+      report.full.ratio,
+      (report.search.measured + report.heldout.measured) /
+          (report.search.baseline + report.heldout.baseline));
+  assert.deepEqual(JSON.parse(await readFile(join(bundle, "result.json"), "utf8")), result);
+  for (const name of ["candidate", "control"])
+    assert.deepEqual(await readdir(join(sample, name, "compile/build")), ["filter"]);
+  const inputs = join(root, "inputs");
+  await mkdir(inputs);
+  await writeFile(join(inputs, "one"), "a");
+  await writeFile(join(inputs, "two"), "b");
+  await run("diff", "--inputs", inputs);
+  await save(join(bundle, "result.json"), {...result, selection: {...selection, build: "003.1"}});
+  await assert.rejects(run("wrong", "--performance"), {code: 2, stderr: /Invalid selected sample/});
+});

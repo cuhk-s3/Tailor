@@ -199,13 +199,19 @@ test("unattended CLI exposes internal tools and publishes a measured performance
   assert.equal(best.ratio, best.candidate / best.baseline);
   const delivered = JSON.parse(await readFile(join(output, "result.json"), "utf8"));
   assert.equal(delivered.objective, "performance");
+  assert.equal(delivered.validation, undefined);
+  assert.equal(delivered.ratio, Math.min(best.ratio, 1));
+  assert.ok(!(await readdir(work)).some(name => name.startsWith("validation-")));
+  const initial = JSON.parse(await readFile(join(work, "baseline.json"), "utf8"));
+  const selected = best.ratio < 1 ? best : initial.result;
+  assert.equal(delivered.baseline, selected.baseline);
+  assert.equal(delivered.measured, selected.candidate);
+  assert.equal(join(work, delivered.selection.directory), dirname(selected.bundle));
   if (process.platform === "linux") {
-    const initial = JSON.parse(await readFile(join(work, "baseline.json"), "utf8"));
     const cpu = initial.benchmarkCpu;
     assert.ok(Number.isInteger(cpu));
     assert.equal(delivered.benchmarkCpu, cpu);
-    const validation = (await readdir(work)).find(name => name.startsWith("validation-"))!;
-    const runs = [dirname(initial.result.bundle), dirname(best.bundle), join(work, validation)];
+    const runs = [dirname(initial.result.bundle), dirname(best.bundle)];
     for (const dir of runs) {
       const measurement = JSON.parse(await readFile(join(dir, "measurement.json"), "utf8"));
       assert.equal(measurement.benchmarkCpu, cpu);
@@ -239,7 +245,8 @@ test("unattended CLI exposes internal tools and publishes a measured performance
       const budget = JSON.parse(await readFile(join(dir, name, "budget.json"), "utf8"));
       assert.deepEqual(result.budget, budget);
       assert.equal(result.experiments, name === "early" ? 1 : 0);
-      assert.equal(result.validation, "passed");
+      assert.equal(result.validation, undefined);
+      if (!result.experiments) assert.equal(result.selection.build, "baseline");
       assert.equal(budget.unpricedCalls, usage ? 0 : 1);
       assert.equal(budget.spentUsd, usage ? expectedTurns * 0.002 : 0);
       assert.equal(budget.stopReason, usage ? "USD limit reached" : "model cost unavailable");

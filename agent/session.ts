@@ -1,7 +1,7 @@
 import {ModelBudget} from "./budget.ts";
 import {SharedAnalysis, type Feedback, type Followup} from "./analysis.ts";
 import {copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, writeFile} from "node:fs/promises";
-import {basename, dirname, join, resolve} from "node:path";
+import {basename, dirname, join, relative, resolve} from "node:path";
 import {contained, canonical} from "./paths.ts";
 import {effectiveLevel, Rejected, type ParameterExposure, type Level, type Method, type Scope, type CustomizationBackend, type Recipe, type Plan, type Toolchain, type Measurement, type Setup, type Objective} from "./compiler/customization.ts";
 export type {Recipe, Plan};
@@ -32,6 +32,7 @@ export interface Experiment {
 export type Sample = (plan: Plan) => Promise<number|undefined>;
 export type Strategy = (parent: Plan, sample: Sample, directory: string) => Promise<void|string>;
 interface Candidate {
+  build: string;
   plan: Plan;
   result: Measurement
 }
@@ -156,7 +157,7 @@ export class Session {
       candidate.plan.level = effectiveLevel(parent.plan.level, "tune_parameters");
       await this.analysis.register(id, candidate.result);
       this.exposures.push({id, parent: p.parent, options: p.options});
-      this.candidates.set(id, candidate);
+      this.candidates.set(id, {build: id, ...candidate});
       return {parent: id, options: p.options, measurement: candidate.result};
     });
   }
@@ -217,7 +218,7 @@ export class Session {
       await save(join(this.options.work, "baseline.json"), {...setup, result});
       await this.analysis.register("baseline", result);
       if (this.backend.collectProfile) await this.profileBuild(setup, "baseline", signal);
-      this.control = {plan, result};
+      this.control = {build: "baseline", plan, result};
       this.setup = setup;
       return {...result, profiles: this.analysis.profileInfo()};
     });
@@ -290,7 +291,7 @@ export class Session {
             const build = row.id + "." + row.samples;
             await this.analysis.register(build, result);
             if (!winner || result.ratio < winner.result.ratio)
-              winner = {plan: structuredClone(plan), result};
+              winner = {build, plan: structuredClone(plan), result};
             if (p.feedback) {
               const followup = await this.analysis.follow(build, p.feedback)
                                    .catch(error => ({build, issue: String(error)}));
@@ -341,24 +342,28 @@ export class Session {
         throw new Error(`Complete the remaining ${this.remaining} experiment(s) before calling finish`);
       }
       const setup = this.setup;
-      const validate = async (c: Candidate, control?: string) => {
-        const dir = await mkdtemp(join(this.options.work, "validation-"));
-        const result = await this.backend.measure(setup, c.plan, dir, control, signal);
-        return {directory: basename(dir), result};
-      };
-      let validation, id = this.best;
-      if (id) {
-        try {
-          validation = await validate(this.candidates.get(id)!, this.control.result.bundle);
-        } catch (e) {
-          if (!(e instanceof Rejected)) throw e;
+      signal?.throwIfAborted();
+      let id = this.best;
+      const selected = id ? this.candidates.get(id)! : this.control;
+      let result = selected.result;
+      if (setup.objective === "code-size") {
+        const validate = async (candidate: Candidate, control?: string) => {
+          const dir = await mkdtemp(join(this.options.work, "validation-"));
+          return this.backend.measure(setup, candidate.plan, dir, control, signal);
+        };
+        if (id) {
+          try {
+            result = await validate(selected, this.control.result.bundle);
+            if (result.ratio >= 1) id = undefined;
+          } catch (error) {
+            if (!(error instanceof Rejected)) throw error;
+            id = undefined;
+          }
         }
+        if (!id) result = await validate(this.control);
+        await this.analysis.register("validation", result);
       }
-      if (!validation || validation.result.ratio >= 1) {
-        id = undefined;
-        validation = await validate(this.control);
-      }
-      const {directory, result} = validation;
+      const directory = relative(this.options.work, dirname(result.bundle));
       const summary = {
         objective: this.options.objective,
         backend: this.backend.name,
@@ -375,9 +380,10 @@ export class Session {
         application: id && setup.recipe.application ?
             {directory, command: setup.recipe.application} :
             undefined,
-        validation: "passed"
+        selection: setup.objective === "performance" ? {build: selected.build, directory} :
+                                                       undefined,
+        validation: setup.objective === "code-size" ? "passed" : undefined
       };
-      await this.analysis.register("validation", result);
       const output = this.options.output;
       await mkdir(dirname(output), {recursive: true});
       const staging = await mkdtemp(join(dirname(output), ".compiler-agent-"));

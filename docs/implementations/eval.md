@@ -1,4 +1,4 @@
-# Correctness evaluation
+# Independent evaluation
 
 After Tailor delivers a candidate, run an independent comparison of the final control and candidate applications. The evaluator reads the bundle and the session work directory. It runs without Pi, leaves the selection and experiment timer unchanged, and writes a separate report.
 
@@ -9,15 +9,34 @@ npm run evaluate -- outputs/<session-id> --inputs path/to/test-inputs
 
 Keep the final builds under `.runs/<session-id>`. For a custom work directory, pass `--work-dir DIR`. A baseline-only delivery has no candidate to compare.
 
-## Application binding
+## Performance
 
-The [session](session.md) records the application command and paired validation directory in `result.json`. The evaluator resolves the executable relative to each build, checks the command against the frozen recipe and verifies the measurements, compiler configuration and patch against the delivered bundle.
+Run the frozen search benchmark on the delivered performance candidate and its paired control. Each run writes a fresh `eval-*/performance.json` under the session work directory and prints its path. Use `--output DIR` to select a new directory. The evaluator keeps the selected bundle and `result.json` unchanged even when a repeated measurement shows a slowdown.
 
-```json
-{"application": {"directory": "validation-abc123", "command": ["bin/filter", "-c"]}}
+```sh
+npm run evaluate -- outputs/<session-id> --performance
+npm run evaluate -- outputs/<session-id> --performance --heldout /path/to/heldout.json
 ```
 
-If the delivery has no application binding, supply the executable and fixed arguments after `--`. The evaluator uses the session analysis index to locate the validation pair. A command supplied this way cannot override a bound command.
+The evaluator checks the selected sample ID and directory against the session index, verifies the delivered configuration, patch and measurements, and times private copies of the retained builds. Bundles with a previous validation pair can also be evaluated. Each workload uses the session's CPU when recorded, one warm-up per variant and five timed executions per variant in alternating order.
+
+`search` records the independent repeat of the frozen command. To include additional inputs, pass a trusted JSON argument array that runs the entire held-out workload once. The command runs from the project directory. For example, a minigzip build can process several files in one invocation.
+
+```json
+["sh", "-ec", "exec '{build}/minigzip' -6 -c /data/heldout/a /data/heldout/b > /dev/null"]
+```
+
+With this option the report includes `heldout` and `full`. The caller defines the disjoint sets. The evaluator does not infer the proposed C++ suite from a project name. Each split records raw timings and arithmetic means in seconds. Full time for each variant is the sum of its two means. Ratio is candidate time divided by control time and speedup is its reciprocal. Completion indicates a successful measurement regardless of speedup.
+
+## Application binding
+
+The [session](session.md) records the application command and paired measurement directory in `result.json`. The evaluator resolves the executable relative to each build, checks the command against the frozen recipe and verifies the measurements, compiler configuration and patch against the delivered bundle.
+
+```json
+{"application": {"directory": "trials/001/attempt-abc123/sample-2", "command": ["bin/filter", "-c"]}}
+```
+
+If the delivery has no application binding, supply the executable and fixed arguments after `--`. The evaluator uses the session analysis index to locate the selected pair. A command supplied this way cannot override a bound command.
 
 ```sh
 npm run evaluate -- outputs/<session-id> -- bin/filter -c

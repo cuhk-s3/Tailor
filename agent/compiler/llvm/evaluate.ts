@@ -84,7 +84,7 @@ export async function measure(
   const bundle = join(directory, "bundle");
   await stage(setup, plan, bundle);
   const variants = control ? [["control", control], ["candidate", bundle]] : [["control", bundle]];
-  const values = new Map<string, number[]>();
+  let values = new Map<string, number[]>();
   async function run(name: string, argv: string[], label: string, timeout?: number) {
     try {
       return await isolated(
@@ -148,17 +148,8 @@ export async function measure(
     }
   }
   if (setup.objective === "performance") {
-    const timer = [...await benchmarkPrefix(setup), process.execPath, join(lib, "benchmark.ts")];
-    // Interleave executions and rotate the first variant to reduce ordering bias.
-    for (let i = 0; i < 6; i++)
-      for (let j = 0; j < variants.length; j++) {
-        const [name] = variants[(i + j) % variants.length];
-        const argv = argumentsFor(setup.recipe.benchmark!, vars(name));
-        const timing = await run(name, [...timer, ...argv], "benchmark-" + i);
-        const seconds = Number(timing.out.trim());
-        if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("Invalid workload timing");
-        if (i > 0) values.get(name)!.push(seconds);
-      }
+    values =
+        await timeWorkload(setup, setup.recipe.benchmark!, Array.from(values.keys()), run, vars);
   }
   const mean = (name: string) => {
     const samples = values.get(name)!;
@@ -176,4 +167,27 @@ export async function measure(
           {...result, benchmarkCpu: setup.benchmarkCpu, samples: Object.fromEntries(values)}, null,
           2));
   return result;
+}
+
+export async function timeWorkload(
+    setup: Setup, command: string[], variants: string[],
+    run: (name: string, argv: string[], label: string) => Promise<{out: string}>,
+    vars: (name: string) => {
+      project: string;
+      build: string
+    }) {
+  const timer = [...await benchmarkPrefix(setup), process.execPath, join(lib, "benchmark.ts")];
+  const values = new Map(variants.map(name => [name, [] as number[]]));
+  // Rotate the first variant and discard one warm-up per build.
+  for (let i = 0; i < 6; i++) {
+    for (let j = 0; j < variants.length; j++) {
+      const name = variants[(i + j) % variants.length];
+      const argv = argumentsFor(command, vars(name));
+      const timing = await run(name, [...timer, ...argv], "benchmark-" + i);
+      const seconds = Number(timing.out.trim());
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("Invalid workload timing");
+      if (i > 0) values.get(name)!.push(seconds);
+    }
+  }
+  return values;
 }

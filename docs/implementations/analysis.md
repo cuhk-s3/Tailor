@@ -6,7 +6,7 @@ The design borrows two mechanisms from production compilers. LLVM optimization r
 
 ## Capture and identity
 
-A backend provides unit discovery, function reports and optional external file import. The session registers successful measurements, including every measured tuner sample, its paired control and the final validation build. For instance, 001.2 identifies the second sampled configuration in trial 001, and 001.2.control identifies the control built for that sample.
+A backend provides unit discovery, function reports and optional external file import. The session registers successful measurements, including every measured tuner sample, its paired control and the code-size validation build. For instance, 001.2 identifies the second sampled configuration in trial 001, and 001.2.control identifies the control built for that sample.
 
 For ordinary native LLVM object jobs the driver captures optimization remarks from the actual compilation and retains the object before linking. An explicit opt pipeline records middle-end remarks separately and retains the optimized bitcode passed to code generation. The default Clang pipeline emits one combined record stream. The unit manifest identifies the source, target, CPU, target features, pipeline and compiler job. Retaining records and objects increases scratch space and build time. Device jobs and LTO do not provide the same capture coverage.
 

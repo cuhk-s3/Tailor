@@ -36,7 +36,7 @@ function sample(index: number) {
 async function filter(test: Comparison, name: string, signal: AbortSignal) {
   const build = join(test.validation, name, "compile", "build");
   const path = await applicationPath(build, test.command);
-  // Only scratch space is writable. The final validation builds remain unchanged.
+  // Only scratch space is writable. The paired builds remain unchanged.
   const scratch = join(test.output, name);
   await mkdir(scratch, {recursive: true});
   const {argv, env} = await sandboxed([path, ...test.command.slice(1)], scratch);
