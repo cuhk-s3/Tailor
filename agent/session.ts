@@ -376,6 +376,7 @@ export class Session {
         baseline: result.baseline,
         measured: result.candidate,
         benchmarkCpu: setup.benchmarkCpu,
+        workload: setup.recipe.workload,
         ratio: result.ratio,
         application: id && setup.recipe.application ?
             {directory, command: setup.recipe.application} :

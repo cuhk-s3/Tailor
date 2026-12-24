@@ -176,7 +176,11 @@ export async function timeWorkload(
       project: string;
       build: string
     }) {
-  const timer = [...await benchmarkPrefix(setup), process.execPath, join(lib, "benchmark.ts")];
+  const timer = await benchmarkPrefix(setup);
+  // Server workloads time only client requests, excluding setup and state reset.
+  const workload = setup.recipe.workload?.name;
+  if (workload !== "redis" && workload !== "postgres")
+    timer.push(process.execPath, join(lib, "benchmark.ts"));
   const values = new Map(variants.map(name => [name, [] as number[]]));
   // Rotate the first variant and discard one warm-up per build.
   for (let i = 0; i < 6; i++) {

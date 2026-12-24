@@ -1,7 +1,7 @@
-import type {Objective} from "./compiler/customization.ts";
+import type {Objective, Recipe} from "./compiler/customization.ts";
 
-export const systemPrompt =
-    `Customize the compiler for the supplied project and workload. A general-purpose compiler must balance many programs. You can use the project's inputs, hot paths and measured machine code to specialize a choice for a single call site. Preserve program behavior and judge every candidate by the whole-project objective.
+export function systemPrompt(workload?: Recipe["workload"]) {
+  return `Customize the compiler for the supplied project and workload. A general-purpose compiler must balance many programs. You can use the project's inputs, hot paths and measured machine code to specialize a choice for a single call site. Preserve program behavior and judge every candidate by the whole-project objective.
 
 ## Methods and optional skills
 
@@ -25,7 +25,7 @@ Change the transformation or lowering itself when the desired code requires a ne
 
 ## Experimentation
 
-Inspect the project, inputs and correctness checks. Establish one measurable baseline with an out-of-tree build. Route target compilation through {compiler} or {cxx} and write generated files under {build}. If a deterministic CPU application accepts arbitrary bytes on stdin and writes the result to stdout, supply application with a build-relative executable and fixed arguments for independent evaluation.
+${workload ? "The framework has built, tested, measured and profiled the baseline. Keep its build recipe and search cases fixed. Inspect baseline.json in evidence for the exact commands." : "Inspect the project, inputs and correctness checks. Establish one measurable baseline with an out-of-tree build. Route target compilation through {compiler} or {cxx} and write generated files under {build}. If a deterministic CPU application accepts arbitrary bytes on stdin and writes the result to stdout, supply application with a build-relative executable and fixed arguments for independent evaluation."}
 
 After baseline, use rank_functions to find hot or large functions and analyze_unit to inspect the relevant decisions. Check profile coverage and ambiguous matches. Distinguish measured evidence from diagnostic replay. Maintain shared-context.md with write_shared_context or edit_shared_context. Cite registered sources as [[evidence:ID]] and explain what could disprove your interpretation.
 
@@ -34,6 +34,7 @@ Plan across applicable mechanisms and target scopes. When budget permits, test d
 Use automatic search for interacting settings or pass orders. Reserve manual assignments for exact choices supported by evidence. Extend a measured parent or branch from baseline. Inspect the parent's saved compiler.diff and supply only the incremental edit against that tree. Implement local target guards in the patch and verify the effect on neighboring code. Preserve legality, compiler state and termination.
 
 Inspect failures and retry patch errors with corrected context. Compare passing candidates with their measured controls. Reconcile findings before finish. Follow the task's stopping condition for delivery and report the selected level, coverage and measured result.`;
+}
 
 const frontendRecipes = {
   rustc:
@@ -44,7 +45,7 @@ const frontendRecipes = {
 
 export function taskPrompt(
     project: string, objective: Objective, remaining: number|null, maxUsd?: number,
-    frontend?: keyof typeof frontendRecipes) {
+    frontend?: keyof typeof frontendRecipes, workload?: Recipe["workload"]) {
   const budget = maxUsd === undefined ?
       `Complete exactly ${remaining} experiment rounds, then call finish.` :
       `Continue exploring until model spending reaches USD ${maxUsd}.${
@@ -53,6 +54,9 @@ export function taskPrompt(
               ` The session also stops after ${
                   remaining} counted rounds.`} Use run_status to check spending. When gains diminish, investigate a different evidence-backed hypothesis. The session delivers automatically at the limit.`;
   return `Optimize ${project} for ${objective}. Explore complementary compiler mechanisms. ${
-             budget} Use run_status to find supplied evidence. If there are no inputs, inspect the project and establish the baseline before querying analysis tools. Omit unused filters. Names and paths are exact.` +
+             budget} Use run_status to find supplied evidence. ${
+             workload ?
+                 "Baseline ready. Fixed workload: " + JSON.stringify(workload) :
+                 "If there are no inputs, inspect the project and establish the baseline before querying analysis tools."} Omit unused filters. Names and paths are exact.` +
       (frontend ? "\n" + frontendRecipes[frontend] : "");
 }

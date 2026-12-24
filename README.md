@@ -8,7 +8,7 @@ Tailor specializes a compiler for a given project to reduce execution time or co
 
 2. **Project-specific policies.** General-purpose compilers encode expert judgment in thresholds and cost models that must serve many workloads. Even a target-specific model that sums instruction costs at the IR level can miss operations that fuse during lowering. Tailor can specialize a decision rule for one project and evaluate it against the unmodified compiler on the same workload. [LLVM Developers’ Meeting, *Instruction Cost Modelling: Can we do better?*](https://llvm.org/devmtg/2025-10/slides/technical_talks/hickey.pdf)
 
-See the [proposed C and C++ performance workloads](docs/designs/cpp-workloads.md) for fixed search and evaluation cases.
+See the [C and C++ performance workloads](docs/implementations/cpp-workloads.md) for fixed search and evaluation cases.
 
 ## Methods
 
@@ -32,7 +32,7 @@ npm start -- -C third_party/bench/cpp/zlib --objective code-size
 
 The [C and C++ benchmarks](third_party/bench/cpp) come from the [LLVM Opt Benchmark catalog](https://github.com/dtcxzyw/llvm-opt-benchmark-nightly/tree/a56b845ce5b8730ffa58edd051d8ecadd4d26373/repo). Tailor pins each project independently and groups them by workload in [`.gitmodules`](.gitmodules). Run `git submodule update --init third_party/bench` to fetch all benchmarks, or select a frontend such as `third_party/bench/cpp`.
 
-Use `--objective performance` to measure runtime. The first run builds the pinned LLVM toolchain. The selected compiler bundle and `result.json` are written to `outputs/<session-id>/`.
+Use `--objective performance` to measure runtime. For the bundled native projects, [prepare the fixed workloads](docs/implementations/cpp-workloads.md) before launch. The first run builds the pinned LLVM toolchain. The selected compiler bundle and `result.json` are written to `outputs/<session-id>/`.
 
 Run `npm run evaluate -- outputs/<session-id> --performance` for an independent [performance report](docs/implementations/eval.md#performance). The search result stays in `result.json`.
 

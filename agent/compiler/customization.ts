@@ -30,6 +30,7 @@ export interface Plan {
   patch: string
 }
 export interface Recipe {
+  workload?: {name: string; suite: string; version: number; search: string[]};
   build: string[][];
   tests: string[][];
   artifact?: string;

@@ -3,6 +3,7 @@ import {writeFile} from "node:fs/promises";
 import {parseArgs} from "node:util";
 import {resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
+import {fixedRecipe} from "../benchmarks/cpp/index.ts";
 import {systemPrompt, taskPrompt} from "./prompt.ts";
 import {randomUUID} from "node:crypto";
 import {createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode, SessionManager} from "@earendil-works/pi-coding-agent";
@@ -84,11 +85,19 @@ export async function launch(args: string[]) {
   if (limit !== undefined)
     console.error(
         maxUsd === undefined ? "Required experiment rounds:" : "Maximum experiment rounds:", limit);
-  const tools = compilerTools(s);
+  const recipe = v.toolchain === "llvm" && v.objective === "performance" ?
+      await fixedRecipe(s.options.project) :
+      undefined;
+  if (recipe) {
+    console.error("Fixed workload:", recipe.workload);
+    await s.establish(recipe);
+    console.error("Measured baseline:", s.status().baseline?.baseline, "seconds");
+  }
+  const tools = compilerTools(s).filter(t => !recipe || t.name !== "baseline");
   const services = await createAgentSessionServices({
     cwd: s.options.work,
     resourceLoaderOptions: {
-      systemPrompt,
+      systemPrompt: systemPrompt(recipe?.workload),
       noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
@@ -154,7 +163,8 @@ export async function launch(args: string[]) {
     sessionManager: SessionManager.create(s.options.work, resolve(s.options.work, "trajectory"))
   });
   const task = taskPrompt(
-      s.options.project, s.options.objective, s.remaining, maxUsd, backend.compiler.frontend?.kind);
+      s.options.project, s.options.objective, s.remaining, maxUsd, backend.compiler.frontend?.kind,
+      recipe?.workload);
   const prompt = async () => {
     try {
       await runtime.session.prompt(task);

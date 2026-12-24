@@ -38,7 +38,7 @@
     },
     "libpng": {
       "suite": "kodak",
-      "command": "timepng {input}",
+      "command": "timepng --dissemble {input} 1",
       "repeat": 1
     },
     "libwebp": {

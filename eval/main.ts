@@ -3,6 +3,7 @@ import {basename, join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 
+import {heldoutRecipe} from "../benchmarks/cpp/index.ts";
 import {contained} from "../agent/paths.ts";
 
 import {evaluatePerformance} from "./performance.ts";
@@ -102,7 +103,9 @@ export async function evaluate(args: string[], signal?: AbortSignal) {
   }
   if (values.performance) {
     if (values.inputs || positionals.length > 1) throw new Error(usage);
-    const extra = values.heldout ? await json(values.heldout) : undefined;
+    const fixed = await heldoutRecipe(config.recipe);
+    if (fixed && values.heldout) throw new Error("The held-out workload is predefined");
+    const extra = fixed?.benchmark ?? (values.heldout ? await json(values.heldout) : undefined);
     const output = await destination();
     const measurements = await evaluatePerformance(
         {...config, benchmarkCpu: result.benchmarkCpu}, selected, output, extra, signal);
@@ -111,6 +114,7 @@ export async function evaluate(args: string[], signal?: AbortSignal) {
       bundle,
       candidate: result.candidate,
       selection: result.selection,
+      workload: fixed ? {...config.recipe.workload, heldout: fixed.cases} : undefined,
       elapsedSeconds: (performance.now() - start) / 1000,
       ...measurements
     };

@@ -11,7 +11,7 @@ Keep the final builds under `.runs/<session-id>`. For a custom work directory, p
 
 ## Performance
 
-Run the frozen search benchmark on the delivered performance candidate and its paired control. Each run writes a fresh `eval-*/performance.json` under the session work directory and prints its path. Use `--output DIR` to select a new directory. The evaluator keeps the selected bundle and `result.json` unchanged even when a repeated measurement shows a slowdown.
+Run the frozen search benchmark on the delivered performance candidate and its paired control. For [fixed C and C++ workloads](cpp-workloads.md), `--performance` automatically evaluates the complementary cases, checks the recorded suite version and search command, and rejects `--heldout` overrides. Each run writes a fresh `eval-*/performance.json` under the session work directory and prints its path. Use `--output DIR` to select a new directory. The evaluator keeps the selected bundle and `result.json` unchanged even when a repeated measurement shows a slowdown.
 
 ```sh
 npm run evaluate -- outputs/<session-id> --performance
@@ -20,13 +20,13 @@ npm run evaluate -- outputs/<session-id> --performance --heldout /path/to/heldou
 
 The evaluator checks the selected sample ID and directory against the session index, verifies the delivered configuration, patch and measurements, and times private copies of the retained builds. Bundles with a previous validation pair can also be evaluated. Each workload uses the session's CPU when recorded, one warm-up per variant and five timed executions per variant in alternating order.
 
-`search` records the independent repeat of the frozen command. To include additional inputs, pass a trusted JSON argument array that runs the entire held-out workload once. The command runs from the project directory. For example, a minigzip build can process several files in one invocation.
+`search` records the independent repeat of the frozen command. For agent-defined recipes, to include additional inputs pass a trusted JSON argument array that runs the entire held-out workload once. The command runs from the project directory. For example, a minigzip build can process several files in one invocation.
 
 ```json
 ["sh", "-ec", "exec '{build}/minigzip' -6 -c /data/heldout/a /data/heldout/b > /dev/null"]
 ```
 
-With this option the report includes `heldout` and `full`. The caller defines the disjoint sets. The evaluator does not infer the proposed C++ suite from a project name. Each split records raw timings and arithmetic means in seconds. Full time for each variant is the sum of its two means. Ratio is candidate time divided by control time and speedup is its reciprocal. Completion indicates a successful measurement regardless of speedup.
+For fixed workloads or an explicit held-out command the report includes `heldout` and `full`. With an explicit command the caller defines the disjoint sets. Each split records raw timings and arithmetic means in seconds. Full time for each variant is the sum of its two means. Ratio is candidate time divided by control time and speedup is its reciprocal. Completion indicates a successful measurement regardless of speedup.
 
 ## Application binding
 
