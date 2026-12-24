@@ -1,8 +1,8 @@
 import {readFileSync} from "node:fs";
 import {stat} from "node:fs/promises";
 import {basename, dirname, join, resolve} from "node:path";
-import type {Recipe} from "../../agent/compiler/customization.ts";
-import {quote} from "../../agent/compiler/llvm/build.ts";
+import type {Recipe} from "../../../agent/compiler/customization.ts";
+import {quote} from "../../../agent/compiler/llvm/build.ts";
 import {builds, compile} from "./build.ts";
 
 interface Suite {
@@ -23,8 +23,8 @@ interface Manifest {
 
 const manifest: Manifest =
     JSON.parse(readFileSync(join(import.meta.dirname, "workloads.json"), "utf8"));
-const projects = resolve(import.meta.dirname, "../../third_party/bench/cpp");
-const data = resolve(import.meta.dirname, "../../.deps/datasets");
+const projects = resolve(import.meta.dirname, "../../../third_party/bench/cpp");
+const data = resolve(import.meta.dirname, "../../../.deps/datasets");
 const pytools = join(data, "pytools");
 const python = join(pytools, "pyperformance/data-files/benchmarks");
 

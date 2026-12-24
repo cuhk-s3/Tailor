@@ -1,6 +1,6 @@
 # Fixed C and C++ performance workloads
 
-For the 20 projects under `third_party/bench/cpp`, the native LLVM CLI recognizes the canonical project path and loads a [fixed recipe](../../benchmarks/cpp/build.ts) when the objective is performance. The [manifest](../../benchmarks/cpp/workloads.json) defines the ordered search and held-out cases and their repetitions. The CLI builds, checks, measures and profiles the baseline before the first model request. The agent has no baseline tool in this mode. Other projects and objectives retain agent-defined recipes.
+For the 20 projects under `third_party/bench/cpp`, the native LLVM CLI recognizes the canonical project path and loads a [fixed recipe](../../eval/benchmarks/cpp/build.ts) when the objective is performance. The [manifest](../../eval/benchmarks/cpp/workloads.json) defines the ordered search and held-out cases and their repetitions. The CLI builds, checks, measures and profiles the baseline before the first model request. The agent has no baseline tool in this mode. Other projects and objectives retain agent-defined recipes.
 
 ## Running zlib
 
@@ -27,7 +27,7 @@ Only search commands and case names are sent to the agent. Held-out cases receiv
 
 Resolve each command against the selected build. Braces denote substitutions, with `{linkArgs}` referring to a response file. `repeat` counts full command invocations within one case. Discard stdout for timing and check outputs separately. Prepare inputs before timing. Use the repository's pinned Clang with release optimization and no compiler patch for the control.
 
-[Build definitions](../../benchmarks/cpp/build.ts) specify the checks run for each sample. Zlib runs the upstream example and compares a decompressed header with its original. SQLite, CPython and chibicc use dedicated smoke tests. Other projects run their first search case as a smoke test. The last column lists broader recommended checks beyond the automatic tests.
+[Build definitions](../../eval/benchmarks/cpp/build.ts) specify the checks run for each sample. Zlib runs the upstream example and compares a decompressed header with its original. SQLite, CPython and chibicc use dedicated smoke tests. Other projects run their first search case as a smoke test. The last column lists broader recommended checks beyond the automatic tests.
 
 | Project | Build and case definition | Recommended checks |
 |---|---|---|

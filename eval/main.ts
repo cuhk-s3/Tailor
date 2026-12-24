@@ -3,7 +3,7 @@ import {basename, join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 
-import {heldoutRecipe} from "../benchmarks/cpp/index.ts";
+import {heldoutRecipe} from "./benchmarks/cpp/index.ts";
 import {contained} from "../agent/paths.ts";
 
 import {evaluatePerformance} from "./performance.ts";

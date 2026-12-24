@@ -3,11 +3,11 @@ import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import test from "node:test";
 
-import {builds} from "../../benchmarks/cpp/build.ts";
-import {fixedRecipe, heldoutRecipe} from "../../benchmarks/cpp/index.ts";
+import {builds} from "../../eval/benchmarks/cpp/build.ts";
+import {fixedRecipe, heldoutRecipe} from "../../eval/benchmarks/cpp/index.ts";
 import {systemPrompt, taskPrompt} from "../../agent/prompt.ts";
 
-const manifest = JSON.parse(readFileSync("benchmarks/cpp/workloads.json", "utf8"));
+const manifest = JSON.parse(readFileSync("eval/benchmarks/cpp/workloads.json", "utf8"));
 const project = (name: string) => resolve("third_party/bench/cpp", name);
 
 test("native performance recipes cover all declared projects with fixed disjoint splits", () => {

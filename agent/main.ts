@@ -3,7 +3,7 @@ import {writeFile} from "node:fs/promises";
 import {parseArgs} from "node:util";
 import {resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import {fixedRecipe} from "../benchmarks/cpp/index.ts";
+import {fixedRecipe} from "../eval/benchmarks/cpp/index.ts";
 import {systemPrompt, taskPrompt} from "./prompt.ts";
 import {randomUUID} from "node:crypto";
 import {createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode, SessionManager} from "@earendil-works/pi-coding-agent";
